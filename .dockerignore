@@ -1,0 +1,15 @@
+# Build context for the repository-root Dockerfile (the published image).
+# Only these paths are sent; everything else is excluded.
+*
+!Dockerfile
+!License.txt
+!Copyright.txt
+!.devcontainer/build_reference_docs.py
+!.devcontainer/stage_energyplus_transitions.sh
+!energyplus-mcp-server/pyproject.toml
+!energyplus-mcp-server/uv.lock
+!energyplus-mcp-server/config.yaml
+!energyplus-mcp-server/energyplus_mcp_server
+!energyplus-mcp-server/sample_files
+**/__pycache__
+**/*.py[cod]

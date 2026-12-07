@@ -15,7 +15,7 @@ import pytest
 from energyplus_mcp_server.energyplus_tools import EnergyPlusManager
 from energyplus_mcp_server.utils.schedule_graph import _field_names, _field_values
 
-REAL_IDD = os.getenv("EPLUS_IDD_PATH", "/app/software/EnergyPlusV26-1-0/Energy+.idd")
+REAL_IDD = os.getenv("EPLUS_IDD_PATH", "/app/software/EnergyPlusV26-2-0/Energy+.idd")
 needs_idd = pytest.mark.skipif(not os.path.isfile(REAL_IDD), reason="EnergyPlus IDD not installed")
 
 

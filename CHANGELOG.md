@@ -31,6 +31,16 @@ version `0.1.0`.
   as not supported.
 
 ### Changed
+- **Default EnergyPlus is 26.2.0** (was 26.1.0). The dev container and
+  `Dockerfile.prod` install the official 26.2.0 Ubuntu 24.04 build
+  (`4bd7a1f26f`) from `/app/software/EnergyPlusV26-2-0`, verified against
+  the release's SHA-256 digests (`Dockerfile.prod` now checks it too); the
+  `reference_docs` index is built from the v26.2.0 manuals; and
+  `model_upgrade` gains the 26.1 → 26.2 transition, so the bundled chain
+  runs 9.2 → 26.2. Simulations still require the model's `Version` to match
+  the engine, so upgrade 26.1 models with `model_upgrade` first. Rebuild the
+  `energyplus-mcp-dev` image, and update any client config or `.env` that
+  sets `EPLUS_IDD_PATH` to the old `EnergyPlusV26-1-0` path.
 - **Tool replies are 80–96 percent smaller.** For a typical set of read
   calls an agent now receives 59 KB instead of 300 KB on a five-zone model,
   and 55 KB instead of 1,339 KB on a 950 KB OpenStudio-generated model:
@@ -70,6 +80,25 @@ version `0.1.0`.
   call ends and fails if one was changed in memory.
 
 ### Added
+- **Published Docker image** `ghcr.io/lbnl-eta/energyplus-mcp` for
+  linux/amd64 and linux/arm64, built from the new repository-root
+  `Dockerfile`: the server, EnergyPlus 26.2.0, the `reference_docs` index and
+  the 9.2 → 26.2 transition bundle in one image that speaks stdio by default,
+  so clients need only `docker run` (see "Prebuilt Docker image" in the
+  README). The `Publish image` workflow builds both platforms on every
+  release tag, smoke-tests each (`scripts/smoke_image.py`: an EnergyPlus run,
+  MCP over stdio, `reference_docs` and a `model_upgrade` plan) and then
+  pushes `<version>`, `<major>.<minor>` and `latest`, with provenance and an
+  SBOM. Pull requests that touch the image build and test it without
+  pushing.
+- **Listed in the official MCP Registry** as
+  `io.github.LBNL-ETA/energyplus-mcp`. `server.json` describes the entry (the
+  ghcr.io image, stdio, a `/data` models mount and an optional `work/`
+  mount); the image carries the `io.modelcontextprotocol.server.name` label
+  the registry uses to verify ownership; and the `Publish to MCP Registry`
+  workflow lists each release after its image is published, signing in with
+  GitHub OIDC (no secrets). It validates `server.json` on pull requests and
+  stops with instructions if the image is not yet public.
 - **`inspect-model` skill.** A read-only walk through a model in the order a
   modeler reads one, mapped to the domain managers, ending with a sanity check
   against screening ranges in `typical-values.md`. It lists the gaps where a
@@ -141,6 +170,13 @@ version `0.1.0`.
   `loop_name` it draws every loop on one page.
 
 ### Fixed
+- **stdio output is only MCP messages.** eppy's loop-diagram module imports
+  pydot3k, which prints "Couldn't import dot_parser…" to stdout when that
+  optional parser is missing. With unbuffered output (`PYTHONUNBUFFERED=1`,
+  as in Docker images) the line reached the client before the reply to
+  `initialize` and broke strict MCP clients. It now goes to stderr.
+- `serverInfo.version` reports this server's version; it reported the MCP
+  SDK's (`1.27.0`).
 - **`hvac_manager` `topology` reports a plant or condenser loop's demand-side
   inlet node.** It read the AirLoopHVAC field name (`Demand Side Inlet Node
   Names`), which PlantLoop and CondenserLoop do not have (theirs is `Demand

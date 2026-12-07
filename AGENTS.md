@@ -242,7 +242,7 @@ Prior inspection found 111 baseline IDFs, all declaring EnergyPlus 9.2, and a
 matching historical-results workbook. Do not feed historical calibrated
 answers into blind agent trials. Verify bill units, weather, calendar, IDD,
 and EnergyPlus compatibility before running or transitioning models; the
-EnergyPlus-MCP README currently specifies a 26.1.0 default.
+EnergyPlus-MCP README currently specifies a 26.2.0 default.
 
 The workbook `original test results for 111 SF building dataset.xlsx` stores
 the building-69 gas bill row in kWh, despite a separate 11-building archive
