@@ -343,7 +343,7 @@
      ]
     }
    ],
-   "inlet_node": "Unknown",
+   "inlet_node": "HW Demand Inlet Node",
    "outlet_node": "HW Demand Outlet Node",
    "connector_lists": [
     {
@@ -510,7 +510,7 @@
      ]
     }
    ],
-   "inlet_node": "Unknown",
+   "inlet_node": "CW Demand Inlet Node",
    "outlet_node": "CW Demand Outlet Node",
    "connector_lists": [
     {
