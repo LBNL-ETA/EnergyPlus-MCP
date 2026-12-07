@@ -59,6 +59,17 @@ version `0.1.0`.
   call ends and fails if one was changed in memory.
 
 ### Added
+- **Published Docker image** `ghcr.io/lbnl-eta/energyplus-mcp` for
+  linux/amd64 and linux/arm64, built from the new repository-root
+  `Dockerfile`: the server, EnergyPlus 26.2.0, the `reference_docs` index and
+  the 9.2 → 26.2 transition bundle in one image that speaks stdio by default,
+  so clients need only `docker run` (see "Prebuilt Docker image" in the
+  README). The `Publish image` workflow builds both platforms on every
+  release tag, smoke-tests each (`scripts/smoke_image.py`: an EnergyPlus run,
+  MCP over stdio, `reference_docs` and a `model_upgrade` plan) and then
+  pushes `<version>`, `<major>.<minor>` and `latest`, with provenance and an
+  SBOM. Pull requests that touch the image build and test it without
+  pushing.
 - **`inspect-model` skill.** A read-only walk through a model in the order a
   modeler reads one, mapped to the domain managers, ending with a sanity check
   against screening ranges in `typical-values.md`. It lists the gaps where a

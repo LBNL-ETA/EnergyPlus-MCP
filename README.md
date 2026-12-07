@@ -16,6 +16,7 @@ A Model Context Protocol (MCP) server for EnergyPlus that exposes a **compact, a
 
 - [Overview](#overview)
 - [Installation](#installation)
+  - [Prebuilt Docker image](#prebuilt-docker-image)
   - [Using the MCP Server](#using-the-mcp-server)
     - [Claude Desktop](#claude-desktop)
     - [Codex](#codex)
@@ -62,6 +63,53 @@ EnergyPlus MCP Server makes EnergyPlus building energy simulation accessible to 
 - 📈 **Smart Output Management**: Auto-discover and configure output variables/meters
 
 ## Installation
+
+### Prebuilt Docker image
+
+From 0.3.0 on, each release is published as a ready-to-run image for
+linux/amd64 and linux/arm64 (Apple Silicon), with EnergyPlus 26.2.0, the
+`reference_docs` index and the `model_upgrade` transition bundle inside. You
+need only Docker; there is nothing to clone or build.
+
+```bash
+docker pull ghcr.io/lbnl-eta/energyplus-mcp:0.3.0
+```
+
+Point your MCP client at it. For Claude Desktop
+(`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "energyplus": {
+      "command": "docker",
+      "args": [
+        "run", "--rm", "-i",
+        "-v", "/path/to/your/models:/data",
+        "-v", "/path/to/energyplus-mcp-work:/workspace/energyplus-mcp-server/work",
+        "ghcr.io/lbnl-eta/energyplus-mcp:0.3.0"
+      ]
+    }
+  }
+}
+```
+
+- Your models are then at `/data/...` inside the container: ask for
+  `/data/office.idf`, not the host path.
+- The second mount keeps edited models (`work/models/derived`), simulation
+  runs (`work/runs`) and reports (`work/reports`) after the container exits.
+  Leave it out if you don't need them afterwards.
+- On Linux, add `"--user", "<uid>:<gid>"` (from `id -u` and `id -g`) after
+  `-i` so files written to the mounts belong to you.
+- Codex, VS Code and Cursor take the same `docker` command and arguments; see
+  their sections below for where the configuration goes.
+- `latest` follows the newest release; pin a version (as above) for
+  repeatable results. The image speaks stdio by default. For the HTTP
+  transport, add `-e MCP_TRANSPORT=streamable-http -e MCP_TOKENS=... -p 8000:8000`
+  (see [Streamable HTTP Transport](#streamable-http-transport-local-testing)).
+
+The rest of this section builds the image from a clone instead, which is
+what you want for development or a different EnergyPlus version.
 
 ### Using the MCP Server
 
