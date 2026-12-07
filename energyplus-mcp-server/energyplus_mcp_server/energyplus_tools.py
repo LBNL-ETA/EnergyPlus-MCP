@@ -23,10 +23,15 @@ from hashlib import sha256
 from typing import Dict, List, Any, Optional
 from pathlib import Path
 
+import contextlib
+import sys
 import eppy
 from eppy.modeleditor import IDF
 from eppy import hvacbuilder
-from eppy.useful_scripts import loopdiagram
+# pydot3k (imported by loopdiagram) prints a notice to stdout when its optional
+# dot_parser is missing; over stdio that line would corrupt the MCP stream.
+with contextlib.redirect_stdout(sys.stderr):
+    from eppy.useful_scripts import loopdiagram
 from eppy import walk_hvac
 from datetime import datetime, timedelta
 import matplotlib.pyplot as plt

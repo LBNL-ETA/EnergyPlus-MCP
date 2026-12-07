@@ -1,0 +1,160 @@
+name: Publish image
+
+# Builds the repository-root Dockerfile for linux/amd64 and linux/arm64,
+# smoke-tests each platform (scripts/smoke_image.py), and on a release tag
+# pushes ghcr.io/lbnl-eta/energyplus-mcp:<version>, :<major>.<minor> and
+# :latest. Pull requests that touch the image only build and test it.
+# To publish an existing tag again, run the workflow by hand with that tag.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - .devcontainer/build_reference_docs.py
+      - .devcontainer/stage_energyplus_transitions.sh
+      - energyplus-mcp-server/pyproject.toml
+      - energyplus-mcp-server/uv.lock
+      - energyplus-mcp-server/energyplus_mcp_server/server.py
+      - scripts/smoke_image.py
+      - .github/workflows/publish-image.yml
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and publish, e.g. v0.3.0
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.tag }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/lbnl-eta/energyplus-mcp
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Resolve version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          case "$EVENT" in
+            push) tag="$GITHUB_REF_NAME" ;;
+            workflow_dispatch) tag="$INPUT_TAG" ;;
+            *) tag="" ;;
+          esac
+          if [ -n "$tag" ]; then
+            if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+              echo "not a release tag: $tag" >&2; exit 1
+            fi
+            version="${tag#v}"
+            tags="$IMAGE:$version"
+            # Pre-releases (0.3.0-rc1) get only their own tag.
+            if ! printf '%s' "$version" | grep -q -- '-'; then
+              tags="$tags,$IMAGE:${version%.*},$IMAGE:latest"
+            fi
+            publish=true
+          else
+            version="dev"
+            tags=""
+            publish=false
+          fi
+          {
+            echo "publish=$publish"
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "server_version=${version%%-*}"
+            echo "tags=$tags"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.version.outputs.tag || github.sha }}
+          persist-credentials: false
+
+      - name: Record the commit being built
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Check the package version matches the tag
+        if: steps.version.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SERVER_VERSION: ${{ steps.version.outputs.server_version }}
+        run: |
+          package=$(sed -n 's/^version = "\(.*\)"/\1/p' energyplus-mcp-server/pyproject.toml)
+          if [ "$package" != "$SERVER_VERSION" ]; then
+            echo "pyproject.toml says $package, tag says $VERSION" >&2; exit 1
+          fi
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build linux/amd64
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: energyplus-mcp:ci-amd64
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            REVISION=${{ steps.commit.outputs.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test linux/amd64
+        run: python3 scripts/smoke_image.py energyplus-mcp:ci-amd64 --platform linux/amd64 ${{ steps.version.outputs.publish == 'true' && format('--server-version {0}', steps.version.outputs.server_version) || '' }}
+
+      - name: Build linux/arm64
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          tags: energyplus-mcp:ci-arm64
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            REVISION=${{ steps.commit.outputs.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test linux/arm64 (emulated)
+        run: python3 scripts/smoke_image.py energyplus-mcp:ci-arm64 --platform linux/arm64 ${{ steps.version.outputs.publish == 'true' && format('--server-version {0}', steps.version.outputs.server_version) || '' }}
+
+      - name: Log in to GitHub Container Registry
+        if: steps.version.outputs.publish == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push both platforms
+        if: steps.version.outputs.publish == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.version.outputs.tags }}
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            REVISION=${{ steps.commit.outputs.sha }}
+          cache-from: type=gha
+          provenance: mode=max
+          sbom: true
