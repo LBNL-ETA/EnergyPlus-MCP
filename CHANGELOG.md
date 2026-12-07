@@ -130,6 +130,13 @@ version `0.1.0`.
   `loop_name` it draws every loop on one page.
 
 ### Fixed
+- **stdio output is only MCP messages.** eppy's loop-diagram module imports
+  pydot3k, which prints "Couldn't import dot_parser…" to stdout when that
+  optional parser is missing. With unbuffered output (`PYTHONUNBUFFERED=1`,
+  as in Docker images) the line reached the client before the reply to
+  `initialize` and broke strict MCP clients. It now goes to stderr.
+- `serverInfo.version` reports this server's version; it reported the MCP
+  SDK's (`1.27.0`).
 - **`hvac_manager` `topology` reports a plant or condenser loop's demand-side
   inlet node.** It read the AirLoopHVAC field name (`Demand Side Inlet Node
   Names`), which PlantLoop and CondenserLoop do not have (theirs is `Demand

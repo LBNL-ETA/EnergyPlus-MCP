@@ -94,6 +94,9 @@ if config.transport.transport == "streamable-http":
         "download results; over HTTP, work/ folders are per user."
     )
 mcp = FastMCP(config.server.name, instructions=SERVER_INSTRUCTIONS, **_mcp_kwargs)
+# FastMCP 1.x takes no version argument, so serverInfo would report the MCP
+# SDK's version; report this server's instead.
+mcp._mcp_server.version = config.server.version
 
 # Initialize EnergyPlus manager
 ep_manager = EnergyPlusManager(config)
