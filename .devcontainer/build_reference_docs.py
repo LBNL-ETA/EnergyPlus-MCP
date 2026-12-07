@@ -21,8 +21,8 @@ The script needs only the Python standard library, ``git`` (for ``--tag``),
 and ``pandoc``.  It runs in a Docker build stage, pinned to the same release
 tag as the installed engine, and can also be run locally:
 
-    python build_reference_docs.py --tag v26.1.0 --expected-commit 6f2e40d102 --out DIR
-    python build_reference_docs.py --source /path/to/EnergyPlus --version 26.1.0 --out DIR
+    python build_reference_docs.py --tag v26.2.0 --expected-commit 4bd7a1f26f --out DIR
+    python build_reference_docs.py --source /path/to/EnergyPlus --version 26.2.0 --out DIR
 """
 
 from __future__ import annotations
@@ -342,7 +342,7 @@ def sparse_clone(tag: str, destination: Path, repository: str = REPOSITORY) -> s
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     origin = parser.add_mutually_exclusive_group(required=True)
-    origin.add_argument("--tag", help="EnergyPlus release tag to fetch, e.g. v26.1.0")
+    origin.add_argument("--tag", help="EnergyPlus release tag to fetch, e.g. v26.2.0")
     origin.add_argument("--source", type=Path, help="existing EnergyPlus source checkout")
     parser.add_argument("--version", help="EnergyPlus version (default: derived from --tag)")
     parser.add_argument("--expected-commit", help="abort unless the tag's commit starts with this")

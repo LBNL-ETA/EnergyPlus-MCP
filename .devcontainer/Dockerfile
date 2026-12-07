@@ -12,8 +12,8 @@
 # stage; only the index (~20 MB) is copied into the final image.
 # -----------------------------------------------------------------------------
 FROM python:3.12-slim AS reference-docs
-ARG EPLUS_VER=26.1.0
-ARG EPLUS_HASH=6f2e40d102
+ARG EPLUS_VER=26.2.0
+ARG EPLUS_HASH=4bd7a1f26f
 RUN apt-get update && \
     apt-get install -y --no-install-recommends git pandoc ca-certificates && \
     rm -rf /var/lib/apt/lists/*
@@ -55,21 +55,21 @@ RUN apt-get update && \
 # get it from the filenames listed at https://github.com/NREL/EnergyPlus/releases
 #
 # The model-upgrade transition bundle below is intentionally pinned to this
-# default 26.1.0 engine.  Alternate EPLUS_VER builds remain supported, but do
-# not include the 9.2.0 -> 26.1.0 bundle unless this pairing is updated too.
+# default 26.2.0 engine.  Alternate EPLUS_VER builds remain supported, but do
+# not include the 9.2.0 -> 26.2.0 bundle unless this pairing is updated too.
 # -----------------------------------------------------------------------------
 # Keep the release build hash in sync with the official asset filename.
-ARG EPLUS_VER=26.1.0
-ARG EPLUS_HASH=6f2e40d102
-ARG EPLUS_PREFIX=/app/software/EnergyPlusV26-1-0
+ARG EPLUS_VER=26.2.0
+ARG EPLUS_HASH=4bd7a1f26f
+ARG EPLUS_PREFIX=/app/software/EnergyPlusV26-2-0
 # Use Ubuntu22.04 for <=25.1.0 and Ubuntu24.04 for >=26.1.0.
 ARG EPLUS_DIST_SUFFIX=Ubuntu24.04
 
-# Official v26.1.0 Linux archive SHA-256 values.  These checks apply only to
+# Official v26.2.0 Linux archive SHA-256 values.  These checks apply only to
 # the documented default engine so user-provided EPLUS_VER overrides continue
 # to use their own release assets.
-ARG EPLUS_26_1_ARM64_SHA256=1a27eb6a5be69ac1fbfb591b206c1cce5bf02a973c92d207b9fd7da459984208
-ARG EPLUS_26_1_X86_64_SHA256=b651f4197bfc147a0f66dc92c58895d1748bdadb7a0288145fa9d50375edfbca
+ARG EPLUS_26_2_ARM64_SHA256=55c56e47dfca6ca3a967c9442d2f1d934e4806bcec40a0e41c3d03d1ad67fae8
+ARG EPLUS_26_2_X86_64_SHA256=b848da8236482a2171a67d7eab00c82162105b653ffab3ae3b6c2217c433a8a1
 
 # Compute EPLUS_DIST based on TARGETPLATFORM and then download/unpack
 RUN set -eux; \
@@ -82,9 +82,9 @@ RUN set -eux; \
       exit 1; \
     fi; \
     EPLUS_SHA256=""; \
-    if [ "$EPLUS_VER" = "26.1.0" ] && [ "$EPLUS_HASH" = "6f2e40d102" ] && [ "$EPLUS_DIST_SUFFIX" = "Ubuntu24.04" ]; then \
-      if [ "$TARGETPLATFORM" = "linux/arm64" ]; then EPLUS_SHA256="$EPLUS_26_1_ARM64_SHA256"; fi; \
-      if [ "$TARGETPLATFORM" = "linux/amd64" ]; then EPLUS_SHA256="$EPLUS_26_1_X86_64_SHA256"; fi; \
+    if [ "$EPLUS_VER" = "26.2.0" ] && [ "$EPLUS_HASH" = "4bd7a1f26f" ] && [ "$EPLUS_DIST_SUFFIX" = "Ubuntu24.04" ]; then \
+      if [ "$TARGETPLATFORM" = "linux/arm64" ]; then EPLUS_SHA256="$EPLUS_26_2_ARM64_SHA256"; fi; \
+      if [ "$TARGETPLATFORM" = "linux/amd64" ]; then EPLUS_SHA256="$EPLUS_26_2_X86_64_SHA256"; fi; \
     fi; \
     mkdir -p ${EPLUS_PREFIX}; \
     wget -q "https://github.com/NREL/EnergyPlus/releases/download/v${EPLUS_VER}/EnergyPlus-${EPLUS_VER}-${EPLUS_HASH}-${EPLUS_DIST}.tar.gz" \
@@ -98,10 +98,10 @@ RUN set -eux; \
 COPY --from=reference-docs /reference-docs ${EPLUS_PREFIX}/ReferenceDocs
 
 # -----------------------------------------------------------------------------
-# 3. Pinned native-Linux IDF transition assets for the default 26.1.0 engine.
+# 3. Pinned native-Linux IDF transition assets for the default 26.2.0 engine.
 #
-# The v25.1.0 archives provide the 9.2.0 -> 25.1.0 hops.  v26.1.0 provides
-# 25.1.0 -> 25.2.0 -> 26.1.0.  Checksums are from the official release
+# The v25.1.0 archives provide the 9.2.0 -> 25.1.0 hops.  v26.2.0 provides
+# 25.1.0 -> 25.2.0 -> 26.1.0 -> 26.2.0.  Checksums are from the official release
 # manifests/API.  Nothing is fetched at runtime.
 # -----------------------------------------------------------------------------
 ARG EPLUS_TRANSITION_SOURCE_VER=25.1.0
@@ -112,7 +112,7 @@ ARG EPLUS_25_1_X86_64_SHA256=faee846457ce450e8b2434e918cf70b551c4f59bea2b282711a
 COPY stage_energyplus_transitions.sh /usr/local/bin/stage-energyplus-transitions
 RUN set -eux; \
     mkdir -p /app/software/energyplus-transitions; \
-    if [ "$EPLUS_VER" != "26.1.0" ] || [ "$EPLUS_HASH" != "6f2e40d102" ] || [ "$EPLUS_DIST_SUFFIX" != "Ubuntu24.04" ]; then \
+    if [ "$EPLUS_VER" != "26.2.0" ] || [ "$EPLUS_HASH" != "4bd7a1f26f" ] || [ "$EPLUS_DIST_SUFFIX" != "Ubuntu24.04" ]; then \
       echo "Staging only the installed updater for non-default EnergyPlus build"; \
       if [ -d "${EPLUS_PREFIX}/PreProcess/IDFVersionUpdater" ]; then \
         cp -a "${EPLUS_PREFIX}/PreProcess/IDFVersionUpdater/." /app/software/energyplus-transitions/; \
