@@ -12,6 +12,11 @@ version `0.1.0`.
 ## [0.3.0] - 2026-12-07
 
 ### Upgrade notes
+- EnergyPlus 26.2.0 is the default engine (was 26.1.0). Rebuild the
+  `energyplus-mcp-dev` image or use the published
+  `ghcr.io/lbnl-eta/energyplus-mcp:0.3.0`. Simulations require the model's
+  `Version` to match the engine, so run `model_upgrade` on 26.1 models
+  first, and update any `EPLUS_IDD_PATH` that points at `EnergyPlusV26-1-0`.
 - Tool replies changed shape. JSON replies are compact (no indentation;
   `MCP_COMPACT_JSON=0` restores it), and `schedule_manager` `inspect`,
   `geometry_manager` `extract_and_summary`, `envelope_manager` `inspect` and
