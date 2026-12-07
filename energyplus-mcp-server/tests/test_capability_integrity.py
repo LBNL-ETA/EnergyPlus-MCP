@@ -19,7 +19,7 @@ from energyplus_mcp_server.domains.capabilities import (
 from energyplus_mcp_server.utils.output_guard import guard_tool
 from tests.test_parameter_capabilities_tool import ALL_MANAGERS, Manager, _registered, fake_domains  # noqa: F401
 
-REAL_IDD = os.getenv("EPLUS_IDD_PATH", "/app/software/EnergyPlusV26-1-0/Energy+.idd")
+REAL_IDD = os.getenv("EPLUS_IDD_PATH", "/app/software/EnergyPlusV26-2-0/Energy+.idd")
 SAMPLES = Path(__file__).resolve().parents[1] / "sample_files"
 
 

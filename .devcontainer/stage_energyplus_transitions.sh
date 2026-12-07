@@ -1,20 +1,20 @@
 #!/bin/sh
-# Build-time staging for the pinned 9.2.0 -> 26.1.0 EnergyPlus transition
+# Build-time staging for the pinned 9.2.0 -> 26.2.0 EnergyPlus transition
 # bundle.  The Dockerfile verifies the official release archives before
 # invoking this script.  Keep the destination flat: model_upgrade discovers
 # these files via EPLUS_TRANSITION_DIR at runtime and never downloads them.
 set -eu
 
 if [ "$#" -ne 3 ]; then
-    echo "usage: $0 DESTINATION UPDATER_25_1 UPDATER_26_1" >&2
+    echo "usage: $0 DESTINATION UPDATER_25_1 UPDATER_DEFAULT" >&2
     exit 2
 fi
 
 destination=$1
 updater_25_1=$2
-updater_26_1=$3
+updater_default=$3
 
-for directory in "$updater_25_1" "$updater_26_1"; do
+for directory in "$updater_25_1" "$updater_default"; do
     if [ ! -d "$directory" ]; then
         echo "IDFVersionUpdater directory is missing: $directory" >&2
         exit 1
@@ -34,14 +34,14 @@ stage_file() {
     install -m "$mode" "$source_file" "$destination_file"
 }
 
-# The first eleven hops come from 25.1.0.  The last two deliberately come
-# from the default 26.1.0 engine bundle, so schemas and executables agree.
+# The first eleven hops come from 25.1.0.  The last three deliberately come
+# from the default 26.2.0 engine bundle, so schemas and executables agree.
 while read -r source_version target_version source_bundle; do
     [ -n "$source_version" ] || continue
     if [ "$source_bundle" = "25" ]; then
         updater=$updater_25_1
     else
-        updater=$updater_26_1
+        updater=$updater_default
     fi
 
     stage_file \
@@ -74,4 +74,5 @@ done <<'HOPS'
 24-2-0 25-1-0 25
 25-1-0 25-2-0 26
 25-2-0 26-1-0 26
+26-1-0 26-2-0 26
 HOPS

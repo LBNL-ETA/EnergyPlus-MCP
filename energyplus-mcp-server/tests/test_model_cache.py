@@ -10,7 +10,7 @@ import pytest
 from energyplus_mcp_server.utils import model_cache
 from energyplus_mcp_server.utils.model_cache import read_only_idf, shared_models, with_shared_models
 
-REAL_IDD = os.getenv("EPLUS_IDD_PATH", "/app/software/EnergyPlusV26-1-0/Energy+.idd")
+REAL_IDD = os.getenv("EPLUS_IDD_PATH", "/app/software/EnergyPlusV26-2-0/Energy+.idd")
 
 
 class FakeIDF:

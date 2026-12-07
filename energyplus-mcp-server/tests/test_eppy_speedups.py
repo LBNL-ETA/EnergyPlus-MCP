@@ -8,7 +8,7 @@ import pytest
 import energyplus_mcp_server  # noqa: F401  (applies the speedups on import)
 from energyplus_mcp_server.utils import eppy_speedups
 
-REAL_IDD = os.getenv("EPLUS_IDD_PATH", "/app/software/EnergyPlusV26-1-0/Energy+.idd")
+REAL_IDD = os.getenv("EPLUS_IDD_PATH", "/app/software/EnergyPlusV26-2-0/Energy+.idd")
 
 TRICKY_LABELS = [
     "Name",

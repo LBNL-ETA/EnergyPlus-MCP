@@ -10,6 +10,16 @@ version `0.1.0`.
 ## [Unreleased]
 
 ### Changed
+- **Default EnergyPlus is 26.2.0** (was 26.1.0). The dev container and
+  `Dockerfile.prod` install the official 26.2.0 Ubuntu 24.04 build
+  (`4bd7a1f26f`) from `/app/software/EnergyPlusV26-2-0`, verified against
+  the release's SHA-256 digests (`Dockerfile.prod` now checks it too); the
+  `reference_docs` index is built from the v26.2.0 manuals; and
+  `model_upgrade` gains the 26.1 → 26.2 transition, so the bundled chain
+  runs 9.2 → 26.2. Simulations still require the model's `Version` to match
+  the engine, so upgrade 26.1 models with `model_upgrade` first. Rebuild the
+  `energyplus-mcp-dev` image, and update any client config or `.env` that
+  sets `EPLUS_IDD_PATH` to the old `EnergyPlusV26-1-0` path.
 - **Tool replies are 80–96 percent smaller.** For a typical set of read
   calls an agent now receives 59 KB instead of 300 KB on a five-zone model,
   and 55 KB instead of 1,339 KB on a 950 KB OpenStudio-generated model:

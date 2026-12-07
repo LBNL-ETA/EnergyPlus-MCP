@@ -21,7 +21,7 @@ SERVER_DIR = Path(__file__).resolve().parents[1]
 FIXTURE = Path(__file__).parent / "fixtures" / "loop_topology" / "5ZoneAirCooled.json"
 TOPOLOGY = json.loads(FIXTURE.read_text())
 SAMPLE = SERVER_DIR / "sample_files" / "basic" / "5ZoneAirCooled.idf"
-REAL_IDD = os.getenv("EPLUS_IDD_PATH", "/app/software/EnergyPlusV26-1-0/Energy+.idd")
+REAL_IDD = os.getenv("EPLUS_IDD_PATH", "/app/software/EnergyPlusV26-2-0/Energy+.idd")
 needs_idd = pytest.mark.skipif(not os.path.isfile(REAL_IDD), reason="EnergyPlus IDD not installed")
 
 
