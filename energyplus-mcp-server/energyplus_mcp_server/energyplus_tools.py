@@ -45,7 +45,7 @@ from plotly.subplots import make_subplots
 from .config import get_config, Config
 from .utils.diagrams import HVACDiagramGenerator
 from .utils.diagram_html import write_loops_html
-from .utils.model_cache import read_only_idf
+from .utils.model_cache import read_only_idf, shared_models
 from .utils.model_guard import check_model_for_caller
 from .utils.path_utils import (
     derived_model_path,
@@ -2107,7 +2107,7 @@ class EnergyPlusManager:
         
         try:
             logger.debug(f"Discovering HVAC loops for: {resolved_path}")
-            idf = IDF(resolved_path)
+            idf = read_only_idf(resolved_path)
             
             hvac_info = {
                 "file_path": resolved_path,
@@ -2191,7 +2191,9 @@ class EnergyPlusManager:
         
         try:
             logger.debug(f"Getting loop topology for '{loop_name}' in: {resolved_path}")
-            idf = IDF(resolved_path)
+            # Read only: within a shared_models() scope (get_loops_topology)
+            # every loop is read from one parse of the model.
+            idf = read_only_idf(resolved_path)
             
             # Try to find the loop in different loop types
             loop_obj = None
@@ -2256,6 +2258,160 @@ class EnergyPlusManager:
         except Exception as e:
             logger.error(f"Error getting loop topology for {resolved_path}: {e}")
             raise RuntimeError(f"Error getting loop topology: {str(e)}")
+
+    # discover_hvac_loops keys, in the order loops are listed and read.
+    _LOOP_KINDS = (
+        ("plant_loops", "PlantLoop"),
+        ("condenser_loops", "CondenserLoop"),
+        ("air_loops", "AirLoopHVAC"),
+    )
+
+    def get_loops_topology(self, idf_path: str, loop_names: Optional[List[str]] = None) -> str:
+        """Topology of several loops in one reply, or of every loop when
+        ``loop_names`` is empty.
+
+        Reads air, plant and condenser loops alike from one parse of the model.
+        ``loops`` holds each loop's topology exactly as ``get_loop_topology``
+        returns it, in the order asked for (with no names: plant loops, then
+        condenser loops, then air loops). ``connections`` lists every component
+        that sits in two of the returned loops, such as a water coil on an air
+        loop and on the chilled-water loop's demand side, a reheat coil inside
+        a zone terminal, or a chiller between a plant and a condenser loop.
+        Names that are not loops in the model are listed in ``not_found``
+        beside ``available_loops``; a loop that cannot be read is listed in
+        ``skipped`` with its error, and the others are still returned.
+        """
+        resolved_path = self._resolve_idf_path(idf_path)
+        requested = [name for name in (loop_names or []) if isinstance(name, str) and name.strip()]
+
+        with shared_models():
+            loops_info = json.loads(self.discover_hvac_loops(resolved_path))
+            available = {
+                key: [loop.get("name") for loop in loops_info.get(key, [])]
+                for key, _ in self._LOOP_KINDS
+            }
+            all_names = [name for key, _ in self._LOOP_KINDS for name in available[key]]
+            if not all_names:
+                return json.dumps({
+                    "success": False,
+                    "input_file": resolved_path,
+                    "error": "No HVAC loops (PlantLoop, CondenserLoop, AirLoopHVAC) found in the model",
+                }, indent=2)
+
+            # IDF names are case-insensitive; reply with the model's own spelling.
+            by_upper = {name.upper(): name for name in all_names}
+            targets, not_found = [], []
+            for name in requested or all_names:
+                match = by_upper.get(name.strip().upper())
+                if match is None:
+                    not_found.append(name)
+                elif match not in targets:
+                    targets.append(match)
+
+            topologies, skipped = self._read_loop_topologies(resolved_path, targets)
+            connections = self._loop_connections(read_only_idf(resolved_path), topologies)
+
+        result: Dict[str, Any] = {
+            "success": bool(topologies),
+            "input_file": resolved_path,
+            "requested": requested or "all",
+            "loop_count": len(topologies),
+            "loops": topologies,
+            "connections": connections,
+        }
+        if not_found:
+            result["not_found"] = not_found
+            result["available_loops"] = available
+        if skipped:
+            result["skipped"] = skipped
+        if not topologies:
+            result["error"] = "None of the requested loops could be read"
+        return json.dumps(result, indent=2)
+
+    @staticmethod
+    def _find_object(idf, object_type: str, name: str):
+        """The model's object of this type and name (case-insensitive), or None."""
+        wanted = (name or "").upper()
+        for key in (object_type, object_type.upper()):
+            for obj in idf.idfobjects.get(key, []) or []:
+                if str(getattr(obj, "Name", "")).upper() == wanted:
+                    return obj
+        return None
+
+    def _child_components(self, idf, object_type: str, name: str) -> List[Dict[str, str]]:
+        """Components a parent object holds by reference: the coils of a zone
+        terminal (reheat coil), unitary system or fan coil, and the equipment
+        of an outdoor air system (its OA coils)."""
+        obj = self._find_object(idf, object_type, name)
+        if obj is None:
+            return []
+        children = []
+        fieldnames = list(getattr(obj, "fieldnames", []) or [])
+        for field in fieldnames:
+            if field.endswith("Coil_Object_Type"):
+                child_type = getattr(obj, field, "")
+                child_name = getattr(obj, field[: -len("Object_Type")] + "Name", "")
+                if child_type and child_name:
+                    children.append({"type": str(child_type), "name": str(child_name)})
+        if str(object_type).upper() == "AIRLOOPHVAC:OUTDOORAIRSYSTEM":
+            equipment = self._find_object(
+                idf, "AirLoopHVAC:OutdoorAirSystem:EquipmentList",
+                getattr(obj, "Outdoor_Air_Equipment_List_Name", ""),
+            )
+            for field in (getattr(equipment, "fieldnames", []) or []) if equipment is not None else []:
+                if field.startswith("Component_") and field.endswith("_Object_Type"):
+                    child_type = getattr(equipment, field, "")
+                    child_name = getattr(equipment, field[: -len("Object_Type")] + "Name", "")
+                    if child_type and child_name:
+                        children.append({"type": str(child_type), "name": str(child_name)})
+        return children
+
+    def _loop_connections(self, idf, topologies: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Components that appear in more than one of the given loops.
+
+        Each entry names the component and, for every loop it sits in, the loop,
+        its type, the side (supply or demand) and, when the component is held
+        inside another object, that object (``via``).
+        """
+        index: Dict[tuple, Dict[str, Any]] = {}
+
+        def add(comp_type: str, comp_name: str, topology: Dict[str, Any], side: str, via: Optional[str] = None):
+            if not comp_type or not comp_name:
+                return
+            key = (str(comp_type).upper(), str(comp_name).upper())
+            entry = index.setdefault(key, {"component_type": comp_type, "component_name": comp_name, "loops": []})
+            place = {"loop_name": topology.get("loop_name"), "loop_type": topology.get("loop_type"), "side": side}
+            if via:
+                place["via"] = via
+            if not any(p["loop_name"] == place["loop_name"] and p["side"] == side for p in entry["loops"]):
+                entry["loops"].append(place)
+
+        for topology in topologies:
+            for side_key, side in (("supply_side", "supply"), ("demand_side", "demand")):
+                data = topology.get(side_key) or {}
+                components = [c for branch in data.get("branches", []) for c in branch.get("components", [])]
+                if topology.get("loop_type") == "AirLoopHVAC":
+                    # Air loops list supply components directly and zone terminals on the demand side.
+                    components = data.get("components") or components
+                    components = components + list(data.get("zone_equipment", []))
+                for comp in components:
+                    add(comp.get("type"), comp.get("name"), topology, side)
+                    for child in self._child_components(idf, comp.get("type", ""), comp.get("name", "")):
+                        add(child["type"], child["name"], topology, side, via=f"{comp.get('type')} {comp.get('name')}")
+
+        connections = []
+        for entry in index.values():
+            if len({p["loop_name"] for p in entry["loops"]}) < 2:
+                continue
+            # Air side first, then the water loops that serve it.
+            order = {"AirLoopHVAC": 0, "PlantLoop": 1, "CondenserLoop": 2}
+            entry["loops"].sort(key=lambda p: order.get(p.get("loop_type"), 3))
+            entry["summary"] = f"{entry['component_name']} ({entry['component_type']}): " + " <-> ".join(
+                f"{p['loop_name']} {p['side']} side" + (f" via {p['via']}" if p.get("via") else "")
+                for p in entry["loops"]
+            )
+            connections.append(entry)
+        return connections
 
     def _get_airloop_topology(self, idf, loop_obj, loop_name: str) -> Dict[str, Any]:
         """Get topology information specifically for AirLoopHVAC systems"""
@@ -2387,8 +2543,12 @@ class EnergyPlusManager:
             topology_info["supply_side"]["inlet_node"] = getattr(loop_obj, f'{loop_type.replace("Loop", "")}_Side_Inlet_Node_Name', 'Unknown')
             topology_info["supply_side"]["outlet_node"] = getattr(loop_obj, f'{loop_type.replace("Loop", "")}_Side_Outlet_Node_Name', 'Unknown')
         
-        # Get demand side information
-        topology_info["demand_side"]["inlet_node"] = getattr(loop_obj, 'Demand_Side_Inlet_Node_Names', 'Unknown')
+        # Get demand side information. PlantLoop and CondenserLoop name this
+        # field in the singular ("Demand Side Inlet Node Name"); only
+        # AirLoopHVAC has "Demand Side Inlet Node Names". eppy raises an
+        # AttributeError for a field the IDD does not define, so the plural
+        # spelling silently fell back to 'Unknown' for every plant loop.
+        topology_info["demand_side"]["inlet_node"] = getattr(loop_obj, 'Demand_Side_Inlet_Node_Name', 'Unknown')
         topology_info["demand_side"]["outlet_node"] = getattr(loop_obj, 'Demand_Side_Outlet_Node_Name', 'Unknown')
         
         # Get branch information

@@ -49,6 +49,22 @@ version `0.1.0`.
   call ends and fails if one was changed in memory.
 
 ### Added
+- **`inspect-model` skill.** A read-only walk through a model in the order a
+  modeler reads one, mapped to the domain managers, ending with a sanity check
+  against screening ranges in `typical-values.md`. It lists the gaps where a
+  tool cannot yet answer (U-values, window-to-wall ratio, infiltration,
+  outdoor air and sizing summaries) and the `idf_modification` `find` calls
+  that cover them.
+- **`hvac_manager` `topology` reads one, several or every loop in one call.**
+  `loop_name` still returns that one loop as before; the new `loop_names`
+  (a list) returns those loops, and with neither every air, plant and
+  condenser loop in the model is returned. The multi-loop reply has `loops`
+  (each in the single-loop shape) and `connections`: components that sit in
+  two of the returned loops, such as an air loop's water coils (including
+  coils in the outdoor air system and terminal reheat coils) on a plant
+  loop's demand side, or a chiller between a plant and a condenser loop.
+  Unknown names are listed in `not_found` with `available_loops`; a loop that
+  cannot be read is listed in `skipped`. The model is parsed once per call.
 - `parameter_capabilities` reports are tamper-evident: `report_sha256` is
   the SHA-256 of the report's own content (sorted-key compact JSON without
   that field; the method is stated in `report_digest_method`), in the inline
@@ -104,6 +120,10 @@ version `0.1.0`.
   `loop_name` it draws every loop on one page.
 
 ### Fixed
+- **`hvac_manager` `topology` reports a plant or condenser loop's demand-side
+  inlet node.** It read the AirLoopHVAC field name (`Demand Side Inlet Node
+  Names`), which PlantLoop and CondenserLoop do not have (theirs is `Demand
+  Side Inlet Node Name`), so the node was always `Unknown`.
 - **HVAC availability is no longer advertised as a supported percentage
   edit.** HVAC availability schedules are on/off, and EnergyPlus treats any
   value above 0 as available, so scaling them barely changes operating

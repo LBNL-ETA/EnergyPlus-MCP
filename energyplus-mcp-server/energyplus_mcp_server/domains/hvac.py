@@ -129,6 +129,7 @@ def register(mcp: Any, ep_manager: Any, config: Any) -> None:
         ],
         idf_path: Optional[str] = None,
         loop_name: Optional[str] = None,
+        loop_names: Optional[List[str]] = None,
         output_path: Optional[str] = None,
         image_format: str = "html",
         show_legend: bool = True,
@@ -154,7 +155,16 @@ def register(mcp: Any, ep_manager: Any, config: Any) -> None:
           coverage. By default (detail="summary") targets are counts by role and
           type, and skipped/ambiguous problems are kept; detail="full" lists every
           target and shared relationship.
-        - topology: detailed loop topology for a given loop
+        - topology: supply- and demand-side branches, components, connectors
+          and inlet/outlet nodes of air, plant and condenser loops. Read one
+          loop with loop_name (the reply is that loop's topology, as before),
+          several with loop_names (a list), or every loop in the model by
+          giving neither. With loop_names or no names, the reply has "loops"
+          (one topology per loop) and "connections": the components that sit
+          in two of those loops, such as an air loop's water coil on the
+          chilled-water loop's demand side, a terminal's reheat coil on the
+          hot-water loop, or a chiller between plant and condenser loops.
+          Unknown names are listed in "not_found" with "available_loops".
         - visualize: draw loop topology and return the file path. The default
           image_format html is a self-contained page (clickable supply/demand
           frames, node tooltips, a component table) that draws every loop when
@@ -166,7 +176,7 @@ def register(mcp: Any, ep_manager: Any, config: Any) -> None:
         try:
             if action == "capabilities":
                 return (
-                    '{"tool":"hvac_manager","actions":[{"name":"discover","required":["idf_path"]},{"name":"topology","required":["idf_path","loop_name"]},{"name":"visualize","required":["idf_path"],"optional":["loop_name","output_path","image_format","show_legend"]},{"name":"parameter_capabilities","required":[],"optional":["idf_path"]},{"name":"inspect_parameter","required":["idf_path","parameter"]},{"name":"adjust_percentage","required":["idf_path","parameter","value","output_path"]},{"name":"set_parameter","required":["idf_path","parameter","output_path"],"optional":["value","target_ids","assignments","expected_model_sha256"]},{"name":"control_capabilities","required":["idf_path"]},{"name":"inspect_controls","required":["idf_path"]},{"name":"heating_setpoint_delta","required":["idf_path","value"]},{"name":"cooling_setpoint_delta","required":["idf_path","value"]},{"name":"availability_schedule_adjustment","required":["idf_path","value"]},{"name":"outdoor_air_flow_adjustment","required":["idf_path","value"]},{"name":"economizer_control","required":["idf_path","value"]}]}'
+                    '{"tool":"hvac_manager","actions":[{"name":"discover","required":["idf_path"]},{"name":"topology","required":["idf_path"],"optional":["loop_name","loop_names"]},{"name":"visualize","required":["idf_path"],"optional":["loop_name","output_path","image_format","show_legend"]},{"name":"parameter_capabilities","required":[],"optional":["idf_path"]},{"name":"inspect_parameter","required":["idf_path","parameter"]},{"name":"adjust_percentage","required":["idf_path","parameter","value","output_path"]},{"name":"set_parameter","required":["idf_path","parameter","output_path"],"optional":["value","target_ids","assignments","expected_model_sha256"]},{"name":"control_capabilities","required":["idf_path"]},{"name":"inspect_controls","required":["idf_path"]},{"name":"heating_setpoint_delta","required":["idf_path","value"]},{"name":"cooling_setpoint_delta","required":["idf_path","value"]},{"name":"availability_schedule_adjustment","required":["idf_path","value"]},{"name":"outdoor_air_flow_adjustment","required":["idf_path","value"]},{"name":"economizer_control","required":["idf_path","value"]}]}'
                 )
             if action == "parameter_capabilities":
                 return json.dumps(_parameter_capabilities(ep_manager, idf_path), indent=2)
@@ -246,9 +256,7 @@ def register(mcp: Any, ep_manager: Any, config: Any) -> None:
             if action == "discover":
                 return ep_manager.discover_hvac_loops(idf_path)
             if action == "topology":
-                if not loop_name:
-                    return "Missing required parameter: loop_name"
-                return ep_manager.get_loop_topology(idf_path, loop_name)
+                return hvac_topology(ep_manager, idf_path, loop_name, loop_names)
             if action == "visualize":
                 text = ep_manager.visualize_loop_diagram(idf_path, loop_name, output_path, image_format, show_legend)
                 return _with_saved_file_fields(text, config)
@@ -267,8 +275,18 @@ def hvac_discover(ep_manager: Any, idf_path: str) -> str:
     return ep_manager.discover_hvac_loops(idf_path)
 
 
-def hvac_topology(ep_manager: Any, idf_path: str, loop_name: str) -> str:
-    return ep_manager.get_loop_topology(idf_path, loop_name)
+def hvac_topology(
+    ep_manager: Any,
+    idf_path: str,
+    loop_name: Optional[str] = None,
+    loop_names: Optional[List[str]] = None,
+) -> str:
+    """One loop's topology (loop_name), several (loop_names), or every loop (neither)."""
+    if loop_names:
+        return ep_manager.get_loops_topology(idf_path, list(loop_names))
+    if loop_name:
+        return ep_manager.get_loop_topology(idf_path, loop_name)
+    return ep_manager.get_loops_topology(idf_path, None)
 
 
 def hvac_visualize(
