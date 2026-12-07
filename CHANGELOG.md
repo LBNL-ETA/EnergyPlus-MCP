@@ -49,6 +49,12 @@ version `0.1.0`.
   call ends and fails if one was changed in memory.
 
 ### Added
+- **`inspect-model` skill.** A read-only walk through a model in the order a
+  modeler reads one, mapped to the domain managers, ending with a sanity check
+  against screening ranges in `typical-values.md`. It lists the gaps where a
+  tool cannot yet answer (U-values, window-to-wall ratio, infiltration,
+  outdoor air and sizing summaries) and the `idf_modification` `find` calls
+  that cover them.
 - **`hvac_manager` `topology` reads one, several or every loop in one call.**
   `loop_name` still returns that one loop as before; the new `loop_names`
   (a list) returns those loops, and with neither every air, plant and
