@@ -1,0 +1,144 @@
+name: Publish to MCP Registry
+
+# Lists the server in the official MCP Registry (registry.modelcontextprotocol.io)
+# as io.github.LBNL-ETA/energyplus-mcp, pointing at the image that the
+# "Publish image" workflow pushed to ghcr.io.
+#
+# - After "Publish image" succeeds for a release tag, this publishes that
+#   version. Pre-release tags (v0.3.0-rc1) are not listed.
+# - The registry must be able to pull the image to check its
+#   io.modelcontextprotocol.server.name label, so the ghcr.io package has to be
+#   public. If it is not yet, the run stops with a message; make the package
+#   public, then run this workflow by hand with the tag.
+# - Pull requests that touch server.json only validate it.
+# Sign-in uses GitHub OIDC, which grants the io.github.LBNL-ETA/* namespace;
+# no secrets are needed.
+
+on:
+  workflow_run:
+    workflows: ["Publish image"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to list, e.g. v0.3.0 (its image must already be on ghcr.io)
+        required: true
+  pull_request:
+    paths:
+      - server.json
+      - .github/workflows/publish-mcp-registry.yml
+
+permissions:
+  contents: read
+
+env:
+  MCP_PUBLISHER_VERSION: v1.8.21
+
+jobs:
+  registry:
+    # From workflow_run, only a successful run started by a tag push.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Resolve tag
+        id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          case "$EVENT" in
+            workflow_run) tag="$RUN_TAG" ;;
+            workflow_dispatch) tag="$INPUT_TAG" ;;
+            *) tag="" ;;
+          esac
+          publish=false
+          if [ -n "$tag" ]; then
+            if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+              echo "not a release tag: $tag" >&2; exit 1
+            fi
+            if printf '%s' "$tag" | grep -q -- '-'; then
+              echo "Pre-release $tag is not listed in the MCP Registry."
+            else
+              publish=true
+            fi
+          fi
+          {
+            echo "tag=$tag"
+            echo "version=${tag#v}"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.tag.outputs.tag || github.sha }}
+          persist-credentials: false
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+
+      - name: Validate server.json
+        run: ./mcp-publisher validate
+
+      - name: Check server.json matches the tag
+        if: steps.tag.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          listed=$(jq -r .version server.json)
+          image=$(jq -r '.packages[0].identifier' server.json)
+          if [ "$listed" != "$VERSION" ] || [ "$image" != "ghcr.io/lbnl-eta/energyplus-mcp:$VERSION" ]; then
+            echo "server.json lists $listed ($image); the tag is $VERSION" >&2; exit 1
+          fi
+
+      - name: Check the image is public and labelled
+        if: steps.tag.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/lbnl-eta/energyplus-mcp:$VERSION"
+          # This job never logs in to ghcr.io, so this is an anonymous pull,
+          # as the registry's own check will be.
+          if ! docker buildx imagetools inspect "$image" >/dev/null 2>&1; then
+            echo "::error::$image is not publicly pullable. Make the ghcr.io package energyplus-mcp public (LBNL-ETA org > Packages > energyplus-mcp > Package settings > Change visibility), then run this workflow by hand with tag v$VERSION."
+            exit 1
+          fi
+          name=$(docker buildx imagetools inspect "$image" --format '{{ json .Image }}' \
+            | jq -r '[.. | objects | .config? // empty | .Labels? // empty | .["io.modelcontextprotocol.server.name"]? // empty] | first')
+          if [ "$name" != "$(jq -r .name server.json)" ]; then
+            echo "::error::image label io.modelcontextprotocol.server.name is '$name', expected $(jq -r .name server.json)"
+            exit 1
+          fi
+
+      - name: Sign in with GitHub OIDC
+        if: steps.tag.outputs.publish == 'true'
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish
+        if: steps.tag.outputs.publish == 'true'
+        run: ./mcp-publisher publish

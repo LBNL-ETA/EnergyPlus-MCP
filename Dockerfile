@@ -109,7 +109,8 @@ LABEL org.opencontainers.image.title="EnergyPlus MCP server" \
       org.opencontainers.image.vendor="Lawrence Berkeley National Laboratory" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}" \
-      gov.lbl.energyplus.version="${EPLUS_VER}"
+      gov.lbl.energyplus.version="${EPLUS_VER}" \
+      io.modelcontextprotocol.server.name="io.github.LBNL-ETA/energyplus-mcp"
 
 # graphviz draws hvac_manager diagrams as images (HTML diagrams need nothing).
 RUN apt-get update \

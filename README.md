@@ -108,6 +108,10 @@ Point your MCP client at it. For Claude Desktop
   transport, add `-e MCP_TRANSPORT=streamable-http -e MCP_TOKENS=... -p 8000:8000`
   (see [Streamable HTTP Transport](#streamable-http-transport-local-testing)).
 
+The server is also listed in the [official MCP Registry](https://registry.modelcontextprotocol.io)
+as `io.github.LBNL-ETA/energyplus-mcp`, so clients and directories that read
+the registry can find and configure it from there.
+
 The rest of this section builds the image from a clone instead, which is
 what you want for development or a different EnergyPlus version.
 

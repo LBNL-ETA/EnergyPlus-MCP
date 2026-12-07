@@ -70,6 +70,14 @@ version `0.1.0`.
   pushes `<version>`, `<major>.<minor>` and `latest`, with provenance and an
   SBOM. Pull requests that touch the image build and test it without
   pushing.
+- **Listed in the official MCP Registry** as
+  `io.github.LBNL-ETA/energyplus-mcp`. `server.json` describes the entry (the
+  ghcr.io image, stdio, a `/data` models mount and an optional `work/`
+  mount); the image carries the `io.modelcontextprotocol.server.name` label
+  the registry uses to verify ownership; and the `Publish to MCP Registry`
+  workflow lists each release after its image is published, signing in with
+  GitHub OIDC (no secrets). It validates `server.json` on pull requests and
+  stops with instructions if the image is not yet public.
 - **`inspect-model` skill.** A read-only walk through a model in the order a
   modeler reads one, mapped to the domain managers, ending with a sanity check
   against screening ranges in `typical-values.md`. It lists the gaps where a
