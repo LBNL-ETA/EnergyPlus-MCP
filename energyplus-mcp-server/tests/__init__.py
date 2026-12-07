@@ -16,4 +16,4 @@ organized by functionality:
 Test fixtures and shared utilities are in conftest.py.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

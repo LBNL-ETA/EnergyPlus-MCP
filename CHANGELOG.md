@@ -9,6 +9,22 @@ version `0.1.0`.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+### Upgrade notes
+- Tool replies changed shape. JSON replies are compact (no indentation;
+  `MCP_COMPACT_JSON=0` restores it), and `schedule_manager` `inspect`,
+  `geometry_manager` `extract_and_summary`, `envelope_manager` `inspect` and
+  `hvac_manager` `inspect_controls` return a summary unless called with
+  `detail="full"`. Clients that parse these replies should check them.
+- `idf_modification` now refuses edits it used to apply (untargeted edits,
+  invalid fields, overwriting the source, broken references, deleting objects
+  still in use). Scripts that relied on the old behaviour will get an error
+  instead of a changed model.
+- `schedule_manager(action="adjust_percentage", scope="hvac_availability")` is
+  refused, and `parameter_capabilities` reports `hvac_availability_schedule`
+  as not supported.
+
 ### Changed
 - **Tool replies are 80–96 percent smaller.** For a typical set of read
   calls an agent now receives 59 KB instead of 300 KB on a five-zone model,
