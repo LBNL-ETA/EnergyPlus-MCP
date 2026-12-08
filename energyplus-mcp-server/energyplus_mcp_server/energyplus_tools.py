@@ -1965,7 +1965,7 @@ class EnergyPlusManager:
                         day_info["interpolate_to_timestep"] = getattr(day_sched, 'Interpolate_to_Timestep', 'No')
                     elif day_type == "Schedule:Day:List":
                         day_info["interpolate_to_timestep"] = getattr(day_sched, 'Interpolate_to_Timestep', 'No')
-                        day_info["minutes_per_item"] = getattr(day_sched, 'Minutes_Per_Item', 'Not specified')
+                        day_info["minutes_per_item"] = getattr(day_sched, 'Minutes_per_Item', 'Not specified')
                     
                     # Extract values if requested
                     if include_values:
@@ -2658,35 +2658,6 @@ class EnergyPlusManager:
         
         return return_paths
 
-    def _get_zone_equipment_for_node(self, idf, inlet_node: str) -> List[Dict[str, Any]]:
-        """Get zone equipment objects connected to the specified inlet node"""
-        zone_equipment = []
-        
-        # Check common air terminal types
-        air_terminal_types = [
-            "AirTerminal:SingleDuct:VAV:Reheat",
-            "AirTerminal:SingleDuct:VAV:NoReheat", 
-            "AirTerminal:SingleDuct:ConstantVolume:Reheat",
-            "AirTerminal:SingleDuct:ConstantVolume:NoReheat",
-            "AirTerminal:DualDuct:VAV",
-            "AirTerminal:DualDuct:ConstantVolume"
-        ]
-        
-        for terminal_type in air_terminal_types:
-            terminals = idf.idfobjects.get(terminal_type, [])
-            for terminal in terminals:
-                terminal_inlet = getattr(terminal, 'Air_Inlet_Node_Name', '') or getattr(terminal, 'Air_Inlet_Node', '')
-                if terminal_inlet == inlet_node:
-                    equipment_info = {
-                        "type": terminal_type,
-                        "name": getattr(terminal, 'Name', 'Unknown'),
-                        "inlet_node": terminal_inlet,
-                        "outlet_node": getattr(terminal, 'Air_Outlet_Node_Name', '') or getattr(terminal, 'Air_Outlet_Node', '')
-                    }
-                    zone_equipment.append(equipment_info)
-        
-        return zone_equipment
-
     def _get_airloop_zone_splitter_details(self, idf, splitter_name: str) -> Optional[Dict[str, Any]]:
         """Get detailed information about an AirLoopHVAC:ZoneSplitter"""
         splitter_objs = idf.idfobjects.get("AirLoopHVAC:ZoneSplitter", [])
@@ -3341,6 +3312,7 @@ class EnergyPlusManager:
         resolved_path = self._resolve_idf_path(idf_path)
         
         modifications_made = []
+        skipped = []
 
         try:
             idf = IDF(resolved_path)
@@ -3369,7 +3341,12 @@ class EnergyPlusManager:
                 elif design_flow_method.casefold() == "AirChanges/Hour".casefold(): # ignore case
                     flow_field = "Air_Changes_per_Hour"
                 else:
-                    print("didn't find the flow rate!!!!")
+                    # Unknown method: leave the object alone and say so,
+                    # rather than failing on an unset field name below.
+                    skipped.append({"name": name, "calculation_method": design_flow_method,
+                                    "reason": "unsupported Design Flow Rate Calculation Method"})
+                    logger.warning("Infiltration %s: unsupported calculation method %r; skipped", name, design_flow_method)
+                    continue
 
                 try:
                     old_value = getattr(infiltration_obj, flow_field)
@@ -3393,7 +3370,8 @@ class EnergyPlusManager:
                 "output_file": output_path,
                 "mult": mult,
                 "modifications_made": modifications_made,
-                "total_modifications": len(modifications_made)
+                "total_modifications": len(modifications_made),
+                "skipped": skipped,
             }
             
             logger.info(f"Successfully modified {object_type} and saved to: {output_path}")
@@ -4094,12 +4072,31 @@ class EnergyPlusManager:
                 error_details = error_file.read_text(errors="replace")
             except OSError:
                 error_details = "Could not read error file"
+        log_only = not error_details.strip()
+        if log_only:
+            # EnergyPlus rejects bad command-line options before it opens the
+            # .err file; its message is only in the process log.
+            error_details = self._log_tail(job)
         error = job.error or f"EnergyPlus exited with code {job.exit_code}"
         fatal = [line.strip() for line in error_details.splitlines() if re.search(r"\*\*\s*Fatal\s*\*\*", line)]
         if fatal and job.error is None:
             error = f"{error}: {fatal[0]}"
+        elif log_only and error_details and job.error is None:
+            error = f"{error}: {error_details.splitlines()[-1].strip()}"
         logger.error("Simulation %s failed: %s", job.run_id, error)
         return {"success": False, **common, "error": error, "error_details": error_details}
+
+    @staticmethod
+    def _log_tail(job: SimulationJob, max_lines: int = 20) -> str:
+        """Last lines of the run's EnergyPlus log, or "" when there is none."""
+        log_path = getattr(job, "log_path", None)
+        if not log_path or not Path(log_path).is_file():
+            return ""
+        try:
+            lines = Path(log_path).read_text(errors="replace").splitlines()
+        except OSError:
+            return ""
+        return "\n".join(line for line in lines[-max_lines:] if line.strip())
 
     def run_simulation(self, idf_path: str, weather_file: str = None, 
                        output_directory: str = None, annual: bool = True,

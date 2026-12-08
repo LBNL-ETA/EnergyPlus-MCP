@@ -23,6 +23,23 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 
+def _month_day_key(date: str) -> int:
+    """Turn 'YYYY-MM-DD' or 'MM-DD' into MMDD (e.g. 715) for Time-table filters.
+
+    EnergyPlus results carry a weather or design-day year that rarely matches
+    the caller's, so only month and day are compared.
+    """
+    parts = [part for part in str(date).strip().split("-") if part]
+    if len(parts) == 3:
+        parts = parts[1:]
+    if len(parts) != 2:
+        raise ValueError(f"Date must be YYYY-MM-DD or MM-DD, got {date!r}")
+    month, day = (int(part) for part in parts)
+    if not (1 <= month <= 12 and 1 <= day <= 31):
+        raise ValueError(f"Date out of range: {date!r}")
+    return month * 100 + day
+
+
 class SQLiteQueryManager:
     """Manager for querying EnergyPlus SQLite output databases."""
 
@@ -273,14 +290,14 @@ class SQLiteQueryManager:
         params = [variable_id]
 
         if start_date is not None:
-            # Note: This is a simple filter; EnergyPlus dates may need more sophisticated handling
-            query += " AND (t.Month || '-' || t.Day) >= ?"
-            # Convert YYYY-MM-DD to MM-DD
-            params.append('-'.join(start_date.split('-')[1:]))
+            # Compare month and day as one number (MMDD); the old text
+            # comparison put "1-15" after "1-1" but also after "10-1".
+            query += " AND (t.Month * 100 + t.Day) >= ?"
+            params.append(_month_day_key(start_date))
 
         if end_date is not None:
-            query += " AND (t.Month || '-' || t.Day) <= ?"
-            params.append('-'.join(end_date.split('-')[1:]))
+            query += " AND (t.Month * 100 + t.Day) <= ?"
+            params.append(_month_day_key(end_date))
 
         query += " ORDER BY rd.TimeIndex"
 
@@ -331,12 +348,12 @@ class SQLiteQueryManager:
         params = variable_ids.copy()
 
         if start_date is not None:
-            query += " AND (t.Month || '-' || t.Day) >= ?"
-            params.append('-'.join(start_date.split('-')[1:]))
+            query += " AND (t.Month * 100 + t.Day) >= ?"
+            params.append(_month_day_key(start_date))
 
         if end_date is not None:
-            query += " AND (t.Month || '-' || t.Day) <= ?"
-            params.append('-'.join(end_date.split('-')[1:]))
+            query += " AND (t.Month * 100 + t.Day) <= ?"
+            params.append(_month_day_key(end_date))
 
         query += " ORDER BY rd.TimeIndex, rd.ReportDataDictionaryIndex"
 

@@ -45,10 +45,13 @@ def build_command(
         command += ["--weather", str(Path(weather).resolve())]
     if idd and Path(idd).is_file():
         command += ["--idd", str(Path(idd).resolve())]
-    if annual:
-        command.append("--annual")
+    # --annual and --design-day are mutually exclusive: EnergyPlus exits
+    # with code 108 and writes no .err file. annual defaults to True in the
+    # tools, so a caller asking for design days means design days only.
     if design_day:
         command.append("--design-day")
+    elif annual:
+        command.append("--annual")
     if readvars:
         command.append("--readvars")
     if expandobjects:

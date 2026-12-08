@@ -9,6 +9,32 @@ version `0.1.0`.
 
 ## [Unreleased]
 
+### Fixed
+- **Design-day runs work with the default `annual=True`.** `design_day=True`
+  used to pass both `--annual` and `--design-day`; EnergyPlus exited with
+  code 108 and the reply's error details were empty. `design_day=True` now
+  runs design days only, and a failed run with no `.err` file reports the
+  last lines of the EnergyPlus log.
+- **People objects are matched to their zones.** The People zone field was
+  read under its pre-9.6 name, so `inspect` showed every zone as `Unknown`
+  and `target="zone:..."` edits changed nothing.
+- **`Schedule:Day:List` minutes per item are read.** The field was looked
+  up as `Minutes_Per_Item` (eppy is case-sensitive), so the model's value
+  was ignored.
+- **Geometry summaries keep every zone.** One zone with an autocalculated
+  `Volume` emptied the zone list (zones 0, floor area 0). Each zone is now
+  read on its own; a blank or autocalculated `Floor_Area` comes from the
+  zone's floor surfaces, and zone multipliers count toward the totals.
+- **Time-series date filters compare dates as numbers.** Month and day were
+  compared as text, so `10-1` sorted before `2-1`.
+- **Schedule bounds passed as `minimum`/`maximum` are applied.** The HVAC
+  setpoint and availability paths pass bounds under those keys and the
+  schedule editor read only `min`/`max`, so only the ScheduleTypeLimits
+  bounds held.
+- **Infiltration scaling skips unsupported calculation methods** with a
+  warning and a `skipped` entry instead of printing to stdout and failing.
+- Removed a dead duplicate of `_get_zone_equipment_for_node`.
+
 ## [0.3.0] - 2026-12-07
 
 ### Upgrade notes
