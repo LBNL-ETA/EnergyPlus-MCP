@@ -9,6 +9,17 @@ version `0.1.0`.
 
 ## [Unreleased]
 
+### Added
+- `post_processing` `results_summary`: one run's building-level results
+  from its SQLite output (site and source energy, EUI, end uses and fuel
+  totals, unmet hours, peak demand with its time, error counts), with notes
+  when the file has no annual results, the run had severe errors, or unmet
+  hours exceed 300. Takes `sql_path` or a run's `output_directory`.
+- `post_processing` `compare_runs`: compares two or more runs against a
+  baseline (`sql_paths`, optional `labels` and `baseline_index`), with
+  deltas and percent changes, end-use changes largest first, and warnings
+  when floor areas or simulated environments differ.
+
 ### Fixed
 - **Design-day runs work with the default `annual=True`.** `design_day=True`
   used to pass both `--annual` and `--design-day`; EnergyPlus exited with
