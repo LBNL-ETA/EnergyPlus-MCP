@@ -9,6 +9,27 @@ version `0.1.0`.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+### Upgrade notes
+- EnergyPlus 26.2.0 is the default engine (was 26.1.0). Rebuild the
+  `energyplus-mcp-dev` image or use the published
+  `ghcr.io/lbnl-eta/energyplus-mcp:0.3.0`. Simulations require the model's
+  `Version` to match the engine, so run `model_upgrade` on 26.1 models
+  first, and update any `EPLUS_IDD_PATH` that points at `EnergyPlusV26-1-0`.
+- Tool replies changed shape. JSON replies are compact (no indentation;
+  `MCP_COMPACT_JSON=0` restores it), and `schedule_manager` `inspect`,
+  `geometry_manager` `extract_and_summary`, `envelope_manager` `inspect` and
+  `hvac_manager` `inspect_controls` return a summary unless called with
+  `detail="full"`. Clients that parse these replies should check them.
+- `idf_modification` now refuses edits it used to apply (untargeted edits,
+  invalid fields, overwriting the source, broken references, deleting objects
+  still in use). Scripts that relied on the old behaviour will get an error
+  instead of a changed model.
+- `schedule_manager(action="adjust_percentage", scope="hvac_availability")` is
+  refused, and `parameter_capabilities` reports `hvac_availability_schedule`
+  as not supported.
+
 ### Changed
 - **Default EnergyPlus is 26.2.0** (was 26.1.0). The dev container and
   `Dockerfile.prod` install the official 26.2.0 Ubuntu 24.04 build

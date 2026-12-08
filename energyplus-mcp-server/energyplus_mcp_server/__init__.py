@@ -17,5 +17,5 @@ _eppy_speedups.apply()
 from .energyplus_tools import EnergyPlusManager  # noqa: E402
 from .config import Config, get_config  # noqa: E402
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = ["EnergyPlusManager", "Config", "get_config"]

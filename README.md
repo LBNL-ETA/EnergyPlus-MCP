@@ -7,7 +7,7 @@ A Model Context Protocol (MCP) server for EnergyPlus that exposes a **compact, a
 > fine-grained tool layout; always use the documentation from the checked-out
 > revision.
 >
-> **Version**: 0.2.0
+> **Version**: 0.3.0
 > **EnergyPlus Compatibility**: 26.2.0 (default; see [Building against a different EnergyPlus version](#building-against-a-different-energyplus-version))
 > **Python**: 3.10+
 

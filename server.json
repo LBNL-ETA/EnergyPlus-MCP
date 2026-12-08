@@ -8,11 +8,11 @@
     "url": "https://github.com/LBNL-ETA/EnergyPlus-MCP",
     "source": "github"
   },
-  "version": "0.2.0",
+  "version": "0.3.0",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/lbnl-eta/energyplus-mcp:0.2.0",
+      "identifier": "ghcr.io/lbnl-eta/energyplus-mcp:0.3.0",
       "transport": {
         "type": "stdio"
       },
