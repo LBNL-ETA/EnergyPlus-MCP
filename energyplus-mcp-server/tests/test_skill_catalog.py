@@ -45,6 +45,15 @@ def test_diagnose_simulation_errors_skill_loads_with_catalog():
     assert "Failed to match against any enum values" in catalog["content"]
 
 
+def test_inspect_model_skill_is_listed_with_its_typical_values():
+    by_name = {skill["name"]: skill for skill in SkillCatalog().list()["skills"]}
+    assert by_name["inspect-model"]["files"] == ["typical-values.md"]
+    skill = SkillCatalog().get("inspect-model")
+    assert skill["content"].startswith("# Inspect an EnergyPlus model")
+    ranges = SkillCatalog().get("inspect-model", "typical-values.md")
+    assert "Film resistances" in ranges["content"]
+
+
 def test_bundled_skills_only_reference_registered_tools():
     all_tools = expected_tool_names(
         {

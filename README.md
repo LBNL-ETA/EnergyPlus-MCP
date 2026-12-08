@@ -7,8 +7,8 @@ A Model Context Protocol (MCP) server for EnergyPlus that exposes a **compact, a
 > fine-grained tool layout; always use the documentation from the checked-out
 > revision.
 >
-> **Version**: 0.2.0
-> **EnergyPlus Compatibility**: 26.1.0 (default; see [Building against a different EnergyPlus version](#building-against-a-different-energyplus-version))
+> **Version**: 0.3.0
+> **EnergyPlus Compatibility**: 26.2.0 (default; see [Building against a different EnergyPlus version](#building-against-a-different-energyplus-version))
 > **Python**: 3.10+
 
 <details open>
@@ -16,6 +16,7 @@ A Model Context Protocol (MCP) server for EnergyPlus that exposes a **compact, a
 
 - [Overview](#overview)
 - [Installation](#installation)
+  - [Prebuilt Docker image](#prebuilt-docker-image)
   - [Using the MCP Server](#using-the-mcp-server)
     - [Claude Desktop](#claude-desktop)
     - [Codex](#codex)
@@ -27,6 +28,7 @@ A Model Context Protocol (MCP) server for EnergyPlus that exposes a **compact, a
     - [Local Development](#local-development)
     - [Streamable HTTP Transport (Local Testing)](#streamable-http-transport-local-testing)
     - [Remote Deployment (Google Cloud Run)](#remote-deployment-google-cloud-run)
+    - [Signing in with Google (OAuth)](#signing-in-with-google-oauth-for-chatgpt-apps-and-other-hosted-clients)
     - [Building against a different EnergyPlus version](#building-against-a-different-energyplus-version)
 - [Available Tools](#available-tools)
   - [Tool Registration Modes](#tool-registration-modes)
@@ -61,6 +63,57 @@ EnergyPlus MCP Server makes EnergyPlus building energy simulation accessible to 
 - 📈 **Smart Output Management**: Auto-discover and configure output variables/meters
 
 ## Installation
+
+### Prebuilt Docker image
+
+From 0.3.0 on, each release is published as a ready-to-run image for
+linux/amd64 and linux/arm64 (Apple Silicon), with EnergyPlus 26.2.0, the
+`reference_docs` index and the `model_upgrade` transition bundle inside. You
+need only Docker; there is nothing to clone or build.
+
+```bash
+docker pull ghcr.io/lbnl-eta/energyplus-mcp:0.3.0
+```
+
+Point your MCP client at it. For Claude Desktop
+(`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "energyplus": {
+      "command": "docker",
+      "args": [
+        "run", "--rm", "-i",
+        "-v", "/path/to/your/models:/data",
+        "-v", "/path/to/energyplus-mcp-work:/workspace/energyplus-mcp-server/work",
+        "ghcr.io/lbnl-eta/energyplus-mcp:0.3.0"
+      ]
+    }
+  }
+}
+```
+
+- Your models are then at `/data/...` inside the container: ask for
+  `/data/office.idf`, not the host path.
+- The second mount keeps edited models (`work/models/derived`), simulation
+  runs (`work/runs`) and reports (`work/reports`) after the container exits.
+  Leave it out if you don't need them afterwards.
+- On Linux, add `"--user", "<uid>:<gid>"` (from `id -u` and `id -g`) after
+  `-i` so files written to the mounts belong to you.
+- Codex, VS Code and Cursor take the same `docker` command and arguments; see
+  their sections below for where the configuration goes.
+- `latest` follows the newest release; pin a version (as above) for
+  repeatable results. The image speaks stdio by default. For the HTTP
+  transport, add `-e MCP_TRANSPORT=streamable-http -e MCP_TOKENS=... -p 8000:8000`
+  (see [Streamable HTTP Transport](#streamable-http-transport-local-testing)).
+
+The server is also listed in the [official MCP Registry](https://registry.modelcontextprotocol.io)
+as `io.github.LBNL-ETA/energyplus-mcp`, so clients and directories that read
+the registry can find and configure it from there.
+
+The rest of this section builds the image from a clone instead, which is
+what you want for development or a different EnergyPlus version.
 
 ### Using the MCP Server
 
@@ -264,7 +317,7 @@ The easiest development setup with all dependencies pre-configured.
 
 2. Click "Reopen in Container" when prompted (or press `Ctrl+Shift+P` → "Dev Containers: Reopen in Container")
 
-3. The container automatically installs EnergyPlus 26.1.0 and all dependencies (to pin a different version, see [Building against a different EnergyPlus version](#building-against-a-different-energyplus-version))
+3. The container automatically installs EnergyPlus 26.2.0 and all dependencies (to pin a different version, see [Building against a different EnergyPlus version](#building-against-a-different-energyplus-version))
 
 #### Docker Setup
 
@@ -292,7 +345,7 @@ For local development (requires EnergyPlus installation):
 **Prerequisites:**
 - Python 3.10+
 - [uv package manager](https://github.com/astral-sh/uv)
-- [EnergyPlus 26.1.0](https://github.com/NREL/EnergyPlus/releases/tag/v26.1.0) (or pin a different version — see [Building against a different EnergyPlus version](#building-against-a-different-energyplus-version))
+- [EnergyPlus 26.2.0](https://github.com/NREL/EnergyPlus/releases/tag/v26.2.0) (or pin a different version — see [Building against a different EnergyPlus version](#building-against-a-different-energyplus-version))
 
 ```bash
 # Clone and install
@@ -310,7 +363,7 @@ By default the server runs over **stdio**, which is what every MCP client config
 
 **Prerequisites — pick one path:**
 
-- **Docker (recommended; no local EnergyPlus install needed)**: build the `energyplus-mcp-dev` image once (per [Docker Setup](#docker-setup) above). The image ships with EnergyPlus 26.1.0 and all Python deps pre-installed.
+- **Docker (recommended; no local EnergyPlus install needed)**: build the `energyplus-mcp-dev` image once (per [Docker Setup](#docker-setup) above). The image ships with EnergyPlus 26.2.0 and all Python deps pre-installed.
 - **Local Development**: follow [Local Development](#local-development) above — Python 3.10+, `uv`, and a local EnergyPlus install. HTTP mode pulls in `uvicorn` and `python-dotenv`, which are declared in `pyproject.toml` — `uv sync --extra dev` will install them.
 
 **1. Generate a bearer token.** Tokens must be at least 32 characters:
@@ -324,10 +377,10 @@ openssl rand -hex 32
 ```bash
 # EPLUS_IDD_PATH — ONLY set this for the Local variant.
 # Leave it commented out / unset when using the Docker variant; the image has
-# EnergyPlus 26.1.0 baked in and auto-detects it. Setting a host path
+# EnergyPlus 26.2.0 baked in and auto-detects it. Setting a host path
 # (e.g. /Applications/...) inside the container will override the in-container
 # install and crash the server with "IDD file not found".
-# EPLUS_IDD_PATH=/Applications/EnergyPlus-26-1-0/Energy+.idd
+# EPLUS_IDD_PATH=/Applications/EnergyPlus-26-2-0/Energy+.idd
 
 MCP_TRANSPORT=streamable-http
 MCP_HTTP_HOST=0.0.0.0
@@ -452,11 +505,36 @@ ADMIN_LABELS=alice ./scripts/deploy.sh
 SVC_URL=https://<service>.run.app TOKEN=<a token> ./scripts/smoke.sh
 ```
 
-The service runs a single instance (upload/download links and the simulation queue live in memory) that scales to zero when idle. The bucket is mounted at `MCP_USER_DATA_ROOT` (`/data/users`), so uploads and results survive restarts. Clients connect to `https://<service>.run.app/mcp` with `Authorization: Bearer <token>`. To rotate tokens, add a new version of the `mcp-tokens` secret and redeploy (or run `gcloud run services update` to start a new revision). The production image does not include the `reference_docs` index or the `model_upgrade` transition bundle; build from `.devcontainer/Dockerfile` if you need them.
+The service runs a single instance (upload/download links and the simulation queue live in memory) that scales to zero when idle. The bucket is mounted at `MCP_USER_DATA_ROOT` (`/data/users`), so uploads and results survive restarts. Clients connect to `https://<service>.run.app/mcp` with `Authorization: Bearer <token>`. To rotate tokens, add a new version of the `mcp-tokens` secret and redeploy (or run `gcloud run services update` to start a new revision). The production image does not include the `reference_docs` index; build from `.devcontainer/Dockerfile` if you need it. `model_upgrade` works there, using the transition programs shipped with EnergyPlus.
+
+#### Signing in with Google (OAuth) for ChatGPT apps and other hosted clients
+
+Hosted clients such as ChatGPT apps cannot send a fixed bearer token; they need OAuth. With `MCP_OAUTH` set, the server becomes its own OAuth authorization server and uses Google sign-in to identify people. Only emails on its list get in, and each email maps to a workspace label, just like an `MCP_TOKENS` label. Fixed tokens keep working alongside it.
+
+1. In the Google Cloud console, under **APIs & Services → OAuth consent screen**, create a consent screen. Leave it in **Testing** and add each person's Google account as a test user. Then, under **Credentials**, create an **OAuth client ID** of type *Web application* with this authorized redirect URI: `https://<your-service-url>/oauth/google/callback`.
+2. Store the settings in a secret:
+
+   ```bash
+   cat > /tmp/mcp-oauth.json <<EOF
+   {"google_client_id": "<id>.apps.googleusercontent.com",
+    "google_client_secret": "<secret>",
+    "signing_key": "$(openssl rand -hex 32)",
+    "users": {"you@example.org": "you", "colleague@example.org": "colleague"}}
+   EOF
+   gcloud secrets create mcp-oauth --data-file=/tmp/mcp-oauth.json && rm /tmp/mcp-oauth.json
+   gcloud secrets add-iam-policy-binding mcp-oauth \
+       --member="serviceAccount:$SERVICE_ACCOUNT" --role=roles/secretmanager.secretAccessor
+   ```
+
+   Optional: `"redirect_hosts"` lists the hosts that clients may register as their redirect (default `chatgpt.com`, `claude.ai`, `localhost`, `127.0.0.1`).
+3. Deploy with `OAUTH_SECRET=mcp-oauth PUBLIC_BASE_URL=https://<your-service-url>` added to the `deploy.sh` command. `PUBLIC_BASE_URL` must be the same URL as in the redirect URI.
+4. In the client, add the server URL `https://<your-service-url>/mcp` with OAuth authentication. The client registers itself and opens Google sign-in.
+
+To remove someone, delete their email from `users` and redeploy: their tokens stop working at the next request. Changing `signing_key` signs everyone out. Access tokens last an hour and refresh tokens 30 days.
 
 #### Building against a different EnergyPlus version
 
-The Docker image bakes EnergyPlus **26.1.0** in by default. To pin a different release, override the build args below when building the image. You'll need:
+The Docker image bakes EnergyPlus **26.2.0** in by default. To pin a different release, override the build args below when building the image. You'll need:
 
 - `EPLUS_VER`: release version, e.g. `25.1.0`
 - `EPLUS_HASH`: the short commit string NREL embeds in the release tarball filename. Find it by looking at any asset on the release page — e.g. for [v25.1.0](https://github.com/NREL/EnergyPlus/releases/tag/v25.1.0) the tarball `EnergyPlus-25.1.0-68a4a7c774-Linux-Ubuntu22.04-x86_64.tar.gz` gives `EPLUS_HASH=68a4a7c774`.
@@ -474,10 +552,10 @@ docker build \
   -f .devcontainer/Dockerfile .devcontainer
 ```
 
-**Heads up — three other places reference the install path** (`/app/software/EnergyPlusV26-1-0`) and don't read the Dockerfile ARG, so if you override `EPLUS_PREFIX` you'll also need to update:
+**Heads up — three other places reference the install path** (`/app/software/EnergyPlusV26-2-0`) and don't read the Dockerfile ARG, so if you override `EPLUS_PREFIX` you'll also need to update:
 
 - `energyplus-mcp-server/energyplus_mcp_server/config.py` — `version` and `default_installation`
-- `energyplus-mcp-server/.vscode/mcp.json` — the two `EnergyPlusV26-1-0` strings
+- `energyplus-mcp-server/.vscode/mcp.json` — the two `EnergyPlusV26-2-0` strings
 - The client config JSON you created for Claude Desktop / Codex / VS Code / Cursor — only if it sets `EPLUS_IDD_PATH` explicitly; otherwise `config.py`'s update is enough.
 
 Alternatively, set `EPLUS_IDD_PATH` to the new install location in your client config's `env` block — `config.py` will derive everything else from it.
@@ -529,6 +607,16 @@ operations. `internal_load_manager` owns LPD, EPD, and occupancy density;
 `hvac_manager` owns cooling COP, heating efficiency, and fan efficiency. Each
 uses the same actions: `parameter_capabilities`, `inspect_parameter`,
 `adjust_percentage`, and `set_parameter`.
+
+`parameter_capabilities(idf_path)` runs `parameter_capabilities` on every
+enabled parameter-owning manager (internal loads, envelope, schedules, HVAC,
+service water) in one call. It states the model format, IDF path, EnergyPlus
+version, monthly meters, and simulation evidence contract once, and returns
+each manager's response under `domain_capabilities`, so a consumer gate (for
+example a calibration service) can take the whole result unchanged. The
+default `detail="summary"` omits per-object target and relationship lists
+(coverage, skipped and ambiguous objects, and bounds are kept); use
+`detail="full"` for everything.
 
 The new semantic families keep descriptive provider operations:
 `schedule_manager` scales bounded lighting, electric-equipment, and HVAC
@@ -614,6 +702,7 @@ that the server does not register.
 |---|---|
 | `learn-from-examples` | Add an object type you have not modelled by finding a small EnergyPlus example that uses it, reading the object and everything it references, and adapting it to the target model. Includes a DataSets guide for realistic component data. |
 | `diagnose-simulation-errors` | Find and fix the cause of a failed, crashed, or suspicious run: read the run status and EnergyPlus's totals, take the first Severe message as the lead, inspect it with the matching domain tool and `reference_docs`, fix one cause on a copy, and verify with a design-day run. Includes an error catalog of real EnergyPlus 26.1 messages. |
+| `inspect-model` | Read an unfamiliar model section by section (simulation settings, geometry and zoning, envelope, loads, schedules, HVAC loops and how they connect, infiltration and outdoor air, controls, sizing, outputs) with read-only tool calls, then flag values far from typical ranges. Includes a table of screening ranges. |
 
 `example_library` indexes `ExampleFiles/` (about 760 runnable models for
 26.1) and `DataSets/` under the configured EnergyPlus installation:
@@ -652,14 +741,14 @@ Dockerfile fetches the LaTeX source of the manuals from the EnergyPlus
 release tag that matches `EPLUS_VER` (checked against `EPLUS_HASH`), converts
 it with pandoc, splits it at every heading, and copies only the result
 (about 20 MB, with the EnergyPlus license) to
-`<EnergyPlus>/ReferenceDocs`. For 26.1.0 that is about 20,000 sections, and
-830 of 858 IDD object types have their own section (the rest are mostly
+`<EnergyPlus>/ReferenceDocs`. For 26.2.0 that is about 20,300 sections, and
+852 of 880 IDD object types have their own section (the rest are mostly
 `GroundHeatTransfer:*` preprocessor objects documented in the Auxiliary
 Programs guide). Figures are not included. Outside Docker, build it with git
 and pandoc:
 
 ```bash
-python .devcontainer/build_reference_docs.py --tag v26.1.0 --expected-commit 6f2e40d102 --out energyplus-mcp-server/work/reference_docs
+python .devcontainer/build_reference_docs.py --tag v26.2.0 --expected-commit 4bd7a1f26f --out energyplus-mcp-server/work/reference_docs
 ```
 
 ### Concurrent simulations
@@ -811,11 +900,12 @@ installation, and the older `sample_files/<name>` form still works.
   "arguments": {
     "action": "visualize",
     "idf_path": "sample_files/basic/5ZoneAirCooled.idf",
-    "loop_name": "VAV Sys 1",
-    "image_format": "png"
+    "loop_name": "VAV Sys 1"
   }
 }
 ```
+
+`visualize` writes a self-contained HTML page by default (inline SVG: clickable supply/demand frames, node tooltips, and a component/node table; every loop when `loop_name` is omitted). Pass `"image_format": "png"` (or `svg`, `pdf`, `jpg`) for a Graphviz image of one loop.
 
 **Preflight: Readiness check**
 ```json

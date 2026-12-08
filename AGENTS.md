@@ -35,6 +35,11 @@ commit simulation outputs there. The server writes only under
 tool and rejects `output_path`/`output_directory`/`target_path`/`runs_dir`
 values inside `sample_files` or the EnergyPlus installation; new default
 outputs should use `path_utils.derived_model_path` or `report_path`.
+The same wrapper runs each tool in a worker thread so the event loop stays
+free (`utils/tool_threads.py`): tool bodies hold the process-wide `EPPY_LOCK`
+unless marked `@eppy_free`, and a tool that awaits real async work must be
+marked `@native_async` and move its own blocking work off the loop.
+`tests/test_tool_threads.py` enforces the marking.
 `tests/test_workspace_layout.py` enforces the layout.
 
 ## Simulation queue
@@ -50,6 +55,20 @@ change; calibration-MCP counts every `<runs_dir>/<run_id>/run_record.json`
 against the budget and accepts `completed` as success.
 `tests/test_simulation_queue.py` uses a fake `energyplus` executable to check
 overlap, the cap, cancel, timeout, and the calibration layout.
+
+## Shared parsed models
+
+`utils/eppy_speedups.py` memoizes eppy's field-name helpers process-wide;
+they depend only on IDD label text. `utils/model_cache.py` lets read-only
+code share one parsed model per call: inside `shared_models()` (or a
+`@with_shared_models` function), `read_only_idf(path)` returns one parse per
+file, and `derived(model, name, factory)` memoizes data computed from it
+(the schedule graph, zone geometry). Use these only where the model and the
+derived data are never modified: capability checks, inspections and dry-run
+plans. Anything that edits and saves a model must parse its own copy with
+`IDF(path)` or the editor's loader. `EPLUS_MCP_VERIFY_SHARED_MODELS=1` makes a
+scope fail if a shared model was changed; `tests/test_model_cache.py` covers
+the rules.
 
 ## Ownership and local repository map
 
@@ -223,7 +242,7 @@ Prior inspection found 111 baseline IDFs, all declaring EnergyPlus 9.2, and a
 matching historical-results workbook. Do not feed historical calibrated
 answers into blind agent trials. Verify bill units, weather, calendar, IDD,
 and EnergyPlus compatibility before running or transitioning models; the
-EnergyPlus-MCP README currently specifies a 26.1.0 default.
+EnergyPlus-MCP README currently specifies a 26.2.0 default.
 
 The workbook `original test results for 111 SF building dataset.xlsx` stores
 the building-69 gas bill row in kWh, despite a separate 11-building archive

@@ -6,18 +6,23 @@
 # Build from the energyplus-mcp-server directory:
 #   docker build -f Dockerfile.prod -t energyplus-mcp .
 #
-# Not included (they need the larger dev build): the reference_docs index and
-# the model_upgrade transition bundle. Those tools report themselves unavailable.
+# Not included (it needs the larger dev build): the reference_docs index, so
+# that tool reports itself unavailable. model_upgrade uses the transition
+# programs in the EnergyPlus release (PreProcess/IDFVersionUpdater).
 
 # ── Stage 1: builder — EnergyPlus + locked Python dependencies ───────────────
 FROM python:3.12-slim AS builder
 
-ARG ENERGYPLUS_VERSION=26.1.0
-ARG ENERGYPLUS_HASH=6f2e40d102
+ARG ENERGYPLUS_VERSION=26.2.0
+ARG ENERGYPLUS_HASH=4bd7a1f26f
+# SHA-256 of the official x86_64 archive (GitHub release asset digest).
+# Set it to the matching value, or to empty to skip the check, when
+# overriding the version.
+ARG ENERGYPLUS_SHA256=b848da8236482a2171a67d7eab00c82162105b653ffab3ae3b6c2217c433a8a1
 # NREL ships Ubuntu24.04 builds from v26.1.0 on.
 ARG ENERGYPLUS_TARBALL=EnergyPlus-${ENERGYPLUS_VERSION}-${ENERGYPLUS_HASH}-Linux-Ubuntu24.04-x86_64.tar.gz
 ARG ENERGYPLUS_URL=https://github.com/NREL/EnergyPlus/releases/download/v${ENERGYPLUS_VERSION}/${ENERGYPLUS_TARBALL}
-ARG ENERGYPLUS_PREFIX=/app/software/EnergyPlusV26-1-0
+ARG ENERGYPLUS_PREFIX=/app/software/EnergyPlusV26-2-0
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl libgl1 libxext6 libsm6 \
@@ -25,6 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN mkdir -p ${ENERGYPLUS_PREFIX} \
     && curl -fSL -o /tmp/eplus.tgz "${ENERGYPLUS_URL}" \
+    && if [ -n "${ENERGYPLUS_SHA256}" ]; then echo "${ENERGYPLUS_SHA256}  /tmp/eplus.tgz" | sha256sum -c -; fi \
     && tar -xzf /tmp/eplus.tgz -C ${ENERGYPLUS_PREFIX} --strip-components=1 \
     && rm /tmp/eplus.tgz
 
@@ -44,8 +50,10 @@ RUN pip install --no-cache-dir uv \
 # ── Stage 2: runtime ─────────────────────────────────────────────────────────
 FROM python:3.12-slim AS runtime
 
+# graphviz provides the `dot` program that hvac_manager visualize uses for
+# image diagrams; without it the server falls back to HTML diagrams.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libgl1 libxext6 libsm6 \
+        libgl1 libxext6 libsm6 graphviz \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 mcp
 
@@ -62,7 +70,7 @@ RUN mkdir -p work logs /data/users && chown -R mcp:mcp work logs /data
 
 ENV PYTHONUNBUFFERED=1 \
     WORKSPACE_ROOT=/workspace/energyplus-mcp-server \
-    EPLUS_IDD_PATH=/app/software/EnergyPlusV26-1-0/Energy+.idd \
+    EPLUS_IDD_PATH=/app/software/EnergyPlusV26-2-0/Energy+.idd \
     MCP_TRANSPORT=streamable-http \
     MCP_HTTP_HOST=0.0.0.0 \
     MCP_HTTP_PATH=/mcp \

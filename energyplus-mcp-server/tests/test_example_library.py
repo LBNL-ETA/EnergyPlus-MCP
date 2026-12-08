@@ -19,7 +19,7 @@ from energyplus_mcp_server.utils.example_library import (
     summarize_header,
 )
 
-REAL_IDD = os.getenv("EPLUS_IDD_PATH", "/app/software/EnergyPlusV26-1-0/Energy+.idd")
+REAL_IDD = os.getenv("EPLUS_IDD_PATH", "/app/software/EnergyPlusV26-2-0/Energy+.idd")
 REAL_INSTALL = os.path.dirname(REAL_IDD)
 needs_idd = pytest.mark.skipif(not os.path.isfile(REAL_IDD), reason="EnergyPlus IDD not installed")
 needs_examples = pytest.mark.skipif(
