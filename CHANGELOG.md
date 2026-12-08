@@ -19,6 +19,21 @@ version `0.1.0`.
   baseline (`sql_paths`, optional `labels` and `baseline_index`), with
   deltas and percent changes, end-use changes largest first, and warnings
   when floor areas or simulated environments differ.
+- `hvac_manager` `hvac_check`: finds broken HVAC connections (zone
+  equipment that is missing or does not feed its zone, zones without
+  thermostats, branches whose components do not chain, water coils off any
+  plant loop or without a controller, setpoint managers on unused nodes).
+- `hvac_manager` `apply_ideal_loads`: replaces the equipment of chosen zones
+  with `ZoneHVAC:IdealLoadsAirSystem` (keeping each zone's outdoor air
+  spec), detaches them from their air loops, and removes an air loop left
+  serving no zone, with its coils, controllers, setpoint managers and plant
+  branches.
+- `hvac_manager` `remove_system`: removes an `AirLoopHVAC`, `PlantLoop` or
+  `CondenserLoop` with everything only it uses, edits the lists that named
+  it, and refuses a plant loop that still serves coils. Both swaps default
+  to a dry run and report what they remove, create and edit, warnings
+  (such as AirflowNetwork distribution or EMS objects that still name
+  removed components) and an `hvac_check` of the result.
 
 ### Fixed
 - **Design-day runs work with the default `annual=True`.** `design_day=True`
