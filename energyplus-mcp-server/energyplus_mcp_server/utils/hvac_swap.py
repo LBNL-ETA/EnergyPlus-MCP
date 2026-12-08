@@ -621,13 +621,6 @@ class _Removal:
         if kept:
             shown = "; ".join(kept[:10]) + (f"; and {len(kept) - 10} more" if len(kept) > 10 else "")
             self.warnings.append(f"Kept because other objects still use them: {shown}.")
-        if any(_key(obj) == "AIRLOOPHVAC" for obj in self.remove.values()):
-            for control in self.model.all("AirflowNetwork:SimulationControl"):
-                if "WITHDISTRIBUTION" in _field(control, "AirflowNetwork_Control").upper().replace(" ", ""):
-                    self.warnings.append(
-                        "AirflowNetwork runs with distribution, and its AirflowNetwork:Distribution objects describe "
-                        "the removed air loop. Set AirflowNetwork Control to MultizoneWithoutDistribution or remove them."
-                    )
         for obj in list(self.remove.values()):
             self.model.idf.removeidfobject(obj)
         self.model.refresh()
@@ -647,6 +640,19 @@ class _Removal:
         if dangling:
             shown = ", ".join(dangling[:10]) + (f" and {len(dangling) - 10} more" if len(dangling) > 10 else "")
             self.warnings.append(f"Still referring to removed objects: {shown}. Update or remove them before running.")
+
+
+def _refuse_airflow_network_distribution(model: _Model, change: str) -> None:
+    """EnergyPlus stops when AirflowNetwork distribution names HVAC that a swap removes."""
+    for control in model.all("AirflowNetwork:SimulationControl"):
+        value = _field(control, "AirflowNetwork_Control")
+        if "WITHDISTRIBUTION" in value.upper().replace(" ", ""):
+            raise SwapError(
+                f"AirflowNetwork:SimulationControl '{_name(control)}' is set to {value}, so its "
+                f"AirflowNetwork:Distribution objects describe the air system that {change} would remove, and "
+                "EnergyPlus would stop. Set AirflowNetwork Control to MultizoneWithoutDistribution and remove the "
+                "AirflowNetwork:Distribution objects first."
+            )
 
 
 def _run_removal(removal: _Removal) -> Dict[str, Any]:
@@ -756,6 +762,7 @@ def remove_system(idf: Any, system_name: str) -> Dict[str, Any]:
     loop = matches[0]
     removal = _Removal(model)
     if _key(loop) == "AIRLOOPHVAC":
+        _refuse_airflow_network_distribution(model, f"removing AirLoopHVAC '{_name(loop)}'")
         _add_air_loop(model, removal, loop)
     else:
         _add_plant_loop(model, removal, loop)
@@ -821,6 +828,7 @@ def apply_ideal_loads(idf: Any, zone_names: Optional[Sequence[str]] = None, outd
         targets = connected
     if not targets:
         raise SwapError("No zones to convert: name zone_names, or the model has no zone equipment.")
+    _refuse_airflow_network_distribution(model, "apply_ideal_loads")
 
     removal = _Removal(model)
     plan: List[Dict[str, Any]] = []
@@ -837,6 +845,12 @@ def apply_ideal_loads(idf: Any, zone_names: Optional[Sequence[str]] = None, outd
                 if group[0].upper() == IDEAL_LOADS.upper():
                     raise SwapError(f"Zone '{zone}' already uses {IDEAL_LOADS} '{group[1]}'.")
                 equipment = model.get(group[0], group[1])
+                if group[0].upper() == "FAN:ZONEEXHAUST" and model.get(
+                        "AirflowNetwork:MultiZone:Component:ZoneExhaustFan", group[1]) is not None:
+                    raise SwapError(
+                        f"Fan:ZoneExhaust '{group[1]}' in zone '{zone}' is also an AirflowNetwork zone exhaust fan; "
+                        "EnergyPlus would stop if it were removed. Remove it from the AirflowNetwork model first."
+                    )
                 replaced.append(f"{group[0]} '{group[1]}'")
                 removal.add(equipment)
                 if equipment is not None and _key(equipment) == "ZONEHVAC:AIRDISTRIBUTIONUNIT":
@@ -875,6 +889,7 @@ def apply_ideal_loads(idf: Any, zone_names: Optional[Sequence[str]] = None, outd
             model.idf.newidfobject(
                 "ZONEHVAC:EQUIPMENTCONNECTIONS", Zone_Name=zone, Zone_Conditioning_Equipment_List_Name=list_name,
                 Zone_Air_Inlet_Node_or_NodeList_Name=supply_node, Zone_Air_Node_Name=f"{zone} Zone Air Node",
+                Zone_Return_Air_Node_or_NodeList_Name=f"{zone} Ideal Loads Return Node",
             )
             created.append(f"ZoneHVAC:EquipmentConnections '{zone}'")
         else:
@@ -888,11 +903,17 @@ def apply_ideal_loads(idf: Any, zone_names: Optional[Sequence[str]] = None, outd
                 supply_node = f"{zone} Ideal Loads Supply Inlet"
                 _set_field(connection, "Zone_Air_Inlet_Node_or_NodeList_Name", supply_node)
                 _remove_exclusive_node_list(model, removal, inlet, connection)
-            for field in ("Zone_Air_Exhaust_Node_or_NodeList_Name", "Zone_Return_Air_Node_or_NodeList_Name"):
-                old = _field(connection, field)
-                if old:
-                    _set_field(connection, field, "")
-                    _remove_exclusive_node_list(model, removal, old, connection)
+            exhaust = _field(connection, "Zone_Air_Exhaust_Node_or_NodeList_Name")
+            if exhaust:
+                _set_field(connection, "Zone_Air_Exhaust_Node_or_NodeList_Name", "")
+                _remove_exclusive_node_list(model, removal, exhaust, connection)
+            # EnergyPlus needs a zone return node for ideal loads: it is where the system takes its air from.
+            old_return = _field(connection, "Zone_Return_Air_Node_or_NodeList_Name")
+            if not old_return or model.get("NodeList", old_return) is not None:
+                _set_field(connection, "Zone_Return_Air_Node_or_NodeList_Name", f"{zone} Ideal Loads Return Node")
+                if old_return:
+                    _remove_exclusive_node_list(model, removal, old_return, connection)
+            item["return_node"] = _field(connection, "Zone_Return_Air_Node_or_NodeList_Name")
         _set_groups(equipment_list, [[IDEAL_LOADS, system_name, "1", "1", "", ""]])
         fields = {"Name": system_name, "Zone_Supply_Air_Node_Name": supply_node}
         outdoor = _outdoor_air_spec(model, zone) if outdoor_air == "keep" else ""
@@ -902,6 +923,8 @@ def apply_ideal_loads(idf: Any, zone_names: Optional[Sequence[str]] = None, outd
         created.append(f"{IDEAL_LOADS} '{system_name}'")
         item["supply_node"] = supply_node
         item["outdoor_air"] = outdoor or None
+        if connection is None:
+            item["return_node"] = f"{zone} Ideal Loads Return Node"
 
     model.refresh()
     removed = _run_removal(removal)
@@ -913,7 +936,8 @@ def apply_ideal_loads(idf: Any, zone_names: Optional[Sequence[str]] = None, outd
     warnings += _loops_without_demand(after)
     return {
         "zones": [{"zone": item["zone"], "replaced": item["replaces"], "ideal_loads": f"{item['zone']} Ideal Loads Air System",
-                   "supply_node": item["supply_node"], "outdoor_air": item["outdoor_air"]} for item in plan],
+                   "supply_node": item["supply_node"], "return_node": item["return_node"],
+                   "outdoor_air": item["outdoor_air"]} for item in plan],
         "removed_air_loops": sorted(removed_loops),
         "created": created,
         "removed": removed,

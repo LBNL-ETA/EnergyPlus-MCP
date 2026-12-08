@@ -120,14 +120,18 @@ def test_ideal_loads_reuses_the_zone_inlet_and_keeps_outdoor_air():
     assert zone == {
         "zone": "SPACE1-1", "replaced": ["ZoneHVAC:AirDistributionUnit 'SPACE1-1 ATU'"],
         "ideal_loads": "SPACE1-1 Ideal Loads Air System", "supply_node": "SPACE1-1 In Node",
-        "outdoor_air": "SZ DSOA SPACE1-1",
+        "return_node": "SPACE1-1 Out Node", "outdoor_air": "SZ DSOA SPACE1-1",
     }
     system = idf.get("ZoneHVAC:IdealLoadsAirSystem", "SPACE1-1 Ideal Loads Air System")
     assert system.Zone_Supply_Air_Node_Name == "SPACE1-1 In Node"
     equipment = idf.get("ZoneHVAC:EquipmentList", "SPACE1-1 Eq")
     assert group_names(equipment, 3, 6, 1) == ["SPACE1-1 Ideal Loads Air System"]
     connection = [c for c in idf.idfobjects["ZONEHVAC:EQUIPMENTCONNECTIONS"] if c.Zone_Name == "SPACE1-1"][0]
-    assert connection.Zone_Return_Air_Node_or_NodeList_Name == ""
+    # EnergyPlus stops without a zone return node for ideal loads, so the zone keeps its own,
+    # now outside the air loop's return path.
+    assert connection.Zone_Return_Air_Node_or_NodeList_Name == "SPACE1-1 Out Node"
+    plenum = idf.get("AirLoopHVAC:ReturnPlenum", "Return-Plenum-1")
+    assert "SPACE1-1 Out Node" not in [v for v in plenum.fieldvalues if isinstance(v, str)]
 
 
 def test_ideal_loads_without_outdoor_air():
@@ -177,14 +181,23 @@ def test_ideal_loads_on_a_bigger_model_with_zone_inlet_node_lists():
     assert hvac_check(idf)["ok"]
 
 
-def test_ideal_loads_warns_about_airflow_network_distribution():
+def test_ideal_loads_refuses_airflow_network_distribution():
     idf = CommentedIDF(SAMPLES / "AirflowNetwork_MultiZone_SmallOffice_VAV.idf")
+    before = idf.idfstr()
 
-    warnings = " ".join(apply_ideal_loads(idf)["warnings"])
+    with pytest.raises(SwapError, match="MultizoneWithoutDistribution"):
+        apply_ideal_loads(idf)
+    with pytest.raises(SwapError, match="MultizoneWithoutDistribution"):
+        remove_system(idf, idf.idfobjects["AIRLOOPHVAC"][0].Name)
+    assert idf.idfstr() == before
 
-    assert "MultizoneWithoutDistribution" in warnings
-    assert "Kept because other objects still use them" in warnings
-    assert "AvailabilityManager:HybridVentilation" in warnings
+
+def test_ideal_loads_refuses_an_airflow_network_exhaust_fan():
+    idf = CommentedIDF(SAMPLES / "AirflowNetwork_MultiZone_SmallOffice_VAV.idf")
+    idf.idfobjects["AIRFLOWNETWORK:SIMULATIONCONTROL"][0].AirflowNetwork_Control = "MultizoneWithoutDistribution"
+
+    with pytest.raises(SwapError, match="AirflowNetwork zone exhaust fan"):
+        apply_ideal_loads(idf)
 
 
 # -- remove_system -----------------------------------------------------------------------------
