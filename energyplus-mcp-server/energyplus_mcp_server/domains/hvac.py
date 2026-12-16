@@ -6,6 +6,7 @@ from pathlib import Path
 
 from eppy.modeleditor import IDF
 
+from ..utils import hvac_swap
 from ..utils.hvac_controls import (
     OPERATIONS as CONTROL_OPERATIONS,
     control_capabilities,
@@ -115,6 +116,61 @@ def _with_saved_file_fields(text: str, config: Any) -> str:
     return json.dumps(reply, indent=2)
 
 
+SWAP_ACTIONS = ("apply_ideal_loads", "remove_system")
+
+
+def _swap_operation(
+    ep_manager: Any,
+    action: str,
+    idf_path: str,
+    output_path: Optional[str],
+    mode: str,
+    zone_names: Optional[List[str]],
+    loop_name: Optional[str],
+    outdoor_air: str,
+    expected_model_sha256: Optional[str],
+) -> Dict[str, Any]:
+    """Plan an HVAC swap on a fresh parse; in apply mode save it to a new file."""
+    resolved = ep_manager._resolve_idf_path(idf_path)
+    ep_manager._assert_simulation_version_matches(resolved)
+    source_hash = sha256(Path(resolved).read_bytes()).hexdigest()
+    reply: Dict[str, Any] = {
+        "tool": "hvac_manager", "manager": "hvac_manager", "action": action, "mode": mode,
+        "input_file": resolved, "input_sha256": source_hash,
+    }
+    target = Path(output_path).expanduser().resolve() if output_path else None
+    if mode == "apply":
+        if target is None:
+            return {**reply, "success": False, "error": "output_path is required for apply mode"}
+        if target == Path(resolved).expanduser().resolve():
+            return {**reply, "success": False, "error": "output_path must differ from the input model"}
+    if expected_model_sha256 and expected_model_sha256 != source_hash:
+        return {**reply, "success": False,
+                "error": "The model changed since it was inspected (input_sha256 differs from expected_model_sha256)."}
+    if action == "remove_system" and not loop_name:
+        return {**reply, "success": False, "error": "Missing required parameter: loop_name"}
+    idf = IDF(resolved)
+    try:
+        if action == "apply_ideal_loads":
+            result = hvac_swap.apply_ideal_loads(idf, zone_names, outdoor_air=outdoor_air)
+        else:
+            result = hvac_swap.remove_system(idf, loop_name)
+    except hvac_swap.SwapError as exc:
+        return {**reply, "success": False, "error": str(exc)}
+    check = hvac_swap.hvac_check(idf)
+    reply.update(result)
+    reply["check_after"] = {"ok": check["ok"], "counts": check["counts"], "issues": check["issues"][:20]}
+    reply["success"] = True
+    if mode == "apply":
+        target.parent.mkdir(parents=True, exist_ok=True)
+        idf.save(str(target))
+        reply["output_file"] = str(target)
+        reply["output_sha256"] = sha256(target.read_bytes()).hexdigest()
+    else:
+        reply["next_step"] = "Review the plan, then call again with mode='apply' and an output_path."
+    return reply
+
+
 def register(mcp: Any, ep_manager: Any, config: Any) -> None:
     logger.info("domains.hvac.register starting")
     @mcp.tool()
@@ -126,6 +182,7 @@ def register(mcp: Any, ep_manager: Any, config: Any) -> None:
             "heating_setpoint_delta", "cooling_setpoint_delta",
             "availability_schedule_adjustment", "outdoor_air_flow_adjustment",
             "economizer_control",
+            "hvac_check", "apply_ideal_loads", "remove_system",
         ],
         idf_path: Optional[str] = None,
         loop_name: Optional[str] = None,
@@ -146,6 +203,7 @@ def register(mcp: Any, ep_manager: Any, config: Any) -> None:
         deadband_c: float = 1.0,
         setpoint_bounds_c: Optional[List[float]] = None,
         detail: Literal["summary", "full"] = "summary",
+        outdoor_air: Literal["keep", "none"] = "keep",
     ) -> str:
         """
         HVAC domain manager (unified).
@@ -171,17 +229,42 @@ def register(mcp: Any, ep_manager: Any, config: Any) -> None:
           loop_name is omitted. png/jpg/pdf/svg use Graphviz for an image of one
           loop (loop_name or the first loop); if Graphviz cannot run, an HTML
           diagram is written and fallback_reason says why.
+        - hvac_check: find broken HVAC connections (zone equipment that is
+          missing or does not feed its zone, zones without thermostats,
+          branches that do not chain, water coils off any plant loop or
+          without a controller, setpoint managers on unused nodes)
+        - apply_ideal_loads: replace all equipment of zone_names (default: every
+          zone with equipment) with ZoneHVAC:IdealLoadsAirSystem, keeping each
+          zone's outdoor air spec unless outdoor_air="none". Detaches the zones
+          from their air loops and removes an air loop left serving no zone.
+          Plant loops stay; a warning names any left serving nothing.
+        - remove_system: remove the AirLoopHVAC, PlantLoop or CondenserLoop
+          named by loop_name with everything only it uses. Refuses a plant
+          loop that still serves coils.
+          Both swaps default to mode="dry_run" (nothing written); mode="apply"
+          saves to output_path, which must differ from idf_path. Replies list
+          what was removed, created and edited, warnings, and check_after.
         - capabilities: enumerate actions
         """
         try:
             if action == "capabilities":
                 return (
-                    '{"tool":"hvac_manager","actions":[{"name":"discover","required":["idf_path"]},{"name":"topology","required":["idf_path"],"optional":["loop_name","loop_names"]},{"name":"visualize","required":["idf_path"],"optional":["loop_name","output_path","image_format","show_legend"]},{"name":"parameter_capabilities","required":[],"optional":["idf_path"]},{"name":"inspect_parameter","required":["idf_path","parameter"]},{"name":"adjust_percentage","required":["idf_path","parameter","value","output_path"]},{"name":"set_parameter","required":["idf_path","parameter","output_path"],"optional":["value","target_ids","assignments","expected_model_sha256"]},{"name":"control_capabilities","required":["idf_path"]},{"name":"inspect_controls","required":["idf_path"]},{"name":"heating_setpoint_delta","required":["idf_path","value"]},{"name":"cooling_setpoint_delta","required":["idf_path","value"]},{"name":"availability_schedule_adjustment","required":["idf_path","value"]},{"name":"outdoor_air_flow_adjustment","required":["idf_path","value"]},{"name":"economizer_control","required":["idf_path","value"]}]}'
+                    '{"tool":"hvac_manager","actions":[{"name":"discover","required":["idf_path"]},{"name":"topology","required":["idf_path"],"optional":["loop_name","loop_names"]},{"name":"visualize","required":["idf_path"],"optional":["loop_name","output_path","image_format","show_legend"]},{"name":"parameter_capabilities","required":[],"optional":["idf_path"]},{"name":"inspect_parameter","required":["idf_path","parameter"]},{"name":"adjust_percentage","required":["idf_path","parameter","value","output_path"]},{"name":"set_parameter","required":["idf_path","parameter","output_path"],"optional":["value","target_ids","assignments","expected_model_sha256"]},{"name":"control_capabilities","required":["idf_path"]},{"name":"inspect_controls","required":["idf_path"]},{"name":"heating_setpoint_delta","required":["idf_path","value"]},{"name":"cooling_setpoint_delta","required":["idf_path","value"]},{"name":"availability_schedule_adjustment","required":["idf_path","value"]},{"name":"outdoor_air_flow_adjustment","required":["idf_path","value"]},{"name":"economizer_control","required":["idf_path","value"]},{"name":"hvac_check","required":["idf_path"]},{"name":"apply_ideal_loads","required":["idf_path"],"optional":["zone_names","outdoor_air","mode","output_path","expected_model_sha256"]},{"name":"remove_system","required":["idf_path","loop_name"],"optional":["mode","output_path","expected_model_sha256"]}]}'
                 )
             if action == "parameter_capabilities":
                 return json.dumps(_parameter_capabilities(ep_manager, idf_path), indent=2)
             if not idf_path:
                 return "Missing required parameter: idf_path"
+            if action == "hvac_check":
+                resolved = ep_manager._resolve_idf_path(idf_path)
+                report = hvac_swap.hvac_check(IDF(resolved))
+                report.update({"success": True, "tool": "hvac_manager", "action": action, "input_file": resolved})
+                return json.dumps(report, indent=2)
+            if action in SWAP_ACTIONS:
+                return json.dumps(_swap_operation(
+                    ep_manager, action, idf_path, output_path, mode, zone_names, loop_name, outdoor_air,
+                    expected_model_sha256,
+                ), indent=2)
             if action in {"control_capabilities", "inspect_controls"}:
                 resolved = ep_manager._resolve_idf_path(idf_path)
                 ep_manager._assert_simulation_version_matches(resolved)

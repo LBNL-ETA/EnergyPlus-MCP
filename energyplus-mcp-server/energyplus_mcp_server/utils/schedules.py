@@ -156,7 +156,7 @@ class ScheduleValueParser:
         """
         try:
             values = []
-            minutes_per_item = getattr(schedule_obj, 'Minutes_Per_Item', 60)
+            minutes_per_item = getattr(schedule_obj, 'Minutes_per_Item', 60)
             
             # Validate and convert minutes_per_item
             try:

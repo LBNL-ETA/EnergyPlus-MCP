@@ -9,6 +9,59 @@ version `0.1.0`.
 
 ## [Unreleased]
 
+### Added
+- `post_processing` `results_summary`: one run's building-level results
+  from its SQLite output (site and source energy, EUI, end uses and fuel
+  totals, unmet hours, peak demand with its time, error counts), with notes
+  when the file has no annual results, the run had severe errors, or unmet
+  hours exceed 300. Takes `sql_path` or a run's `output_directory`.
+- `post_processing` `compare_runs`: compares two or more runs against a
+  baseline (`sql_paths`, optional `labels` and `baseline_index`), with
+  deltas and percent changes, end-use changes largest first, and warnings
+  when floor areas or simulated environments differ.
+- `hvac_manager` `hvac_check`: finds broken HVAC connections (zone
+  equipment that is missing or does not feed its zone, zones without
+  thermostats, branches whose components do not chain, water coils off any
+  plant loop or without a controller, setpoint managers on unused nodes).
+- `hvac_manager` `apply_ideal_loads`: replaces the equipment of chosen zones
+  with `ZoneHVAC:IdealLoadsAirSystem` (keeping each zone's outdoor air
+  spec and a zone return node, which EnergyPlus requires), detaches them
+  from their air loops, and removes an air loop left serving no zone, with
+  its coils, controllers, setpoint managers and plant branches.
+- `hvac_manager` `remove_system`: removes an `AirLoopHVAC`, `PlantLoop` or
+  `CondenserLoop` with everything only it uses, edits the lists that named
+  it, and refuses a plant loop that still serves coils. Both swaps refuse
+  models whose AirflowNetwork models the air distribution, default to a dry
+  run, and report what they remove, create and edit, warnings (such as EMS
+  objects that still name removed components) and an `hvac_check` of the
+  result.
+
+### Fixed
+- **Design-day runs work with the default `annual=True`.** `design_day=True`
+  used to pass both `--annual` and `--design-day`; EnergyPlus exited with
+  code 108 and the reply's error details were empty. `design_day=True` now
+  runs design days only, and a failed run with no `.err` file reports the
+  last lines of the EnergyPlus log.
+- **People objects are matched to their zones.** The People zone field was
+  read under its pre-9.6 name, so `inspect` showed every zone as `Unknown`
+  and `target="zone:..."` edits changed nothing.
+- **`Schedule:Day:List` minutes per item are read.** The field was looked
+  up as `Minutes_Per_Item` (eppy is case-sensitive), so the model's value
+  was ignored.
+- **Geometry summaries keep every zone.** One zone with an autocalculated
+  `Volume` emptied the zone list (zones 0, floor area 0). Each zone is now
+  read on its own; a blank or autocalculated `Floor_Area` comes from the
+  zone's floor surfaces, and zone multipliers count toward the totals.
+- **Time-series date filters compare dates as numbers.** Month and day were
+  compared as text, so `10-1` sorted before `2-1`.
+- **Schedule bounds passed as `minimum`/`maximum` are applied.** The HVAC
+  setpoint and availability paths pass bounds under those keys and the
+  schedule editor read only `min`/`max`, so only the ScheduleTypeLimits
+  bounds held.
+- **Infiltration scaling skips unsupported calculation methods** with a
+  warning and a `skipped` entry instead of printing to stdout and failing.
+- Removed a dead duplicate of `_get_zone_equipment_for_node`.
+
 ## [0.3.0] - 2026-12-07
 
 ### Upgrade notes

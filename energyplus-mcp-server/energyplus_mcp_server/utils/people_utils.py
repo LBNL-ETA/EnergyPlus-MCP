@@ -16,6 +16,22 @@ from eppy.modeleditor import IDF
 
 logger = logging.getLogger(__name__)
 
+# People's zone field was renamed when spaces were added (EnergyPlus 9.6);
+# read the current name first and fall back to the old one.
+ZONE_REFERENCE_FIELDS = ("Zone_or_ZoneList_or_Space_or_SpaceList_Name", "Zone_or_ZoneList_Name")
+
+
+def _zone_reference(people_obj: Any) -> str:
+    """Return the zone, zone list, space or space list a People object applies to."""
+    for field in ZONE_REFERENCE_FIELDS:
+        try:
+            value = getattr(people_obj, field)
+        except AttributeError:
+            continue
+        if value not in (None, ""):
+            return str(value)
+    return ""
+
 
 class PeopleManager:
     """Manager for EnergyPlus People objects"""
@@ -73,7 +89,7 @@ class PeopleManager:
             for people_obj in people_objects:
                 people_info = {
                     "name": getattr(people_obj, 'Name', 'Unknown'),
-                    "zone_or_zonelist": getattr(people_obj, 'Zone_or_ZoneList_Name', 'Unknown'),
+                    "zone_or_zonelist": _zone_reference(people_obj) or 'Unknown',
                     "schedule": getattr(people_obj, 'Number_of_People_Schedule_Name', 'Unknown'),
                     "calculation_method": getattr(people_obj, 'Number_of_People_Calculation_Method', 'Unknown'),
                     "number_of_people": getattr(people_obj, 'Number_of_People', ''),
@@ -198,7 +214,7 @@ class PeopleManager:
                         # Apply to People objects in specific zone
                         zone_name = target.replace("zone:", "").strip()
                         for people_obj in people_objects:
-                            if getattr(people_obj, 'Zone_or_ZoneList_Name', '') == zone_name:
+                            if _zone_reference(people_obj) == zone_name:
                                 self._apply_people_modifications(
                                     people_obj, field_updates, result
                                 )

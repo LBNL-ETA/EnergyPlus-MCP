@@ -1,11 +1,27 @@
 from typing import Any, Optional, Literal, List
+from pathlib import Path
 import json
+import sqlite3
+
+from energyplus_mcp_server.utils.path_utils import resolve_path
+from energyplus_mcp_server.utils.results_summary import compare_summaries, sql_in_directory, summarize_sql
+
+
+def _default_labels(paths: List[str]) -> List[str]:
+    """Each run's folder name, or its file name when folders repeat."""
+    names = [Path(p).parent.name or Path(p).stem for p in paths]
+    if len(set(names)) == len(names):
+        return names
+    names = [Path(p).stem for p in paths]
+    if len(set(names)) == len(names):
+        return names
+    return [f"run_{i + 1}" for i in range(len(paths))]
 
 
 def register(mcp: Any, ep_manager: Any, config: Any) -> None:
     @mcp.tool()
     async def post_processing(
-        action: Literal["parse_errors", "list_output_files", "query_sql_variables", "query_sql_timeseries", "query_sql_tabular", "visualize_output", "capabilities"],
+        action: Literal["parse_errors", "list_output_files", "query_sql_variables", "query_sql_timeseries", "query_sql_tabular", "visualize_output", "results_summary", "compare_runs", "capabilities"],
         output_directory: Optional[str] = None,
         err_file_path: Optional[str] = None,
         idf_name: Optional[str] = None,
@@ -27,6 +43,9 @@ def register(mcp: Any, ep_manager: Any, config: Any) -> None:
         variable_ids: Optional[List[int]] = None,
         variable_names: Optional[List[str]] = None,
         output_path: Optional[str] = None,  # Deprecated for visualize_output
+        sql_paths: Optional[List[str]] = None,
+        labels: Optional[List[str]] = None,
+        baseline_index: int = 0,
     ) -> str:
         """Post-processing tools for analyzing EnergyPlus simulation outputs.
 
@@ -37,6 +56,10 @@ def register(mcp: Any, ep_manager: Any, config: Any) -> None:
         - query_sql_timeseries: Query time-series data from SQLite database
         - query_sql_tabular: Query tabular reports from SQLite database
         - visualize_output: Create interactive HTML plot from SQLite time-series data (returns HTML string)
+        - results_summary: One run's building-level results: site and source energy, EUI,
+          end uses and fuels, unmet hours, peak demand, error counts
+        - compare_runs: Compare two or more runs against a baseline (deltas and percent
+          for energy, EUI, unmet hours, peaks; end-use changes; warnings when runs differ)
         - capabilities: Show available actions and parameters
 
         Args:
@@ -61,6 +84,9 @@ def register(mcp: Any, ep_manager: Any, config: Any) -> None:
             list_reports: List available reports
             variable_ids: List of variable IDs for visualization
             variable_names: List of variable names for visualization
+            sql_paths: SQLite outputs to compare (compare_runs), baseline first by default
+            labels: Names for the runs in compare_runs (default: each file's folder name)
+            baseline_index: Which of sql_paths is the baseline (compare_runs, default 0)
         """
         if action == "capabilities":
             return json.dumps({
@@ -71,7 +97,9 @@ def register(mcp: Any, ep_manager: Any, config: Any) -> None:
                     {"name": "query_sql_variables", "required": ["sql_path"], "optional": ["frequency", "is_meter", "name_filter", "include_summary"], "description": "Query available variables/meters in SQLite database with filtering and summary"},
                     {"name": "query_sql_timeseries", "required": ["sql_path"], "optional": ["variable_name", "variable_id", "key_value", "start_date", "end_date", "output_format"], "description": "Query time-series data from SQLite database"},
                     {"name": "query_sql_tabular", "required": ["sql_path"], "optional": ["report_name", "list_reports"], "description": "Query tabular reports from SQLite database"},
-                    {"name": "visualize_output", "required": ["sql_path"], "optional": ["variable_ids", "variable_names", "start_date", "end_date", "custom_title"], "description": "Create interactive HTML plot from SQLite time-series data (returns HTML string)"}
+                    {"name": "visualize_output", "required": ["sql_path"], "optional": ["variable_ids", "variable_names", "start_date", "end_date", "custom_title"], "description": "Create interactive HTML plot from SQLite time-series data (returns HTML string)"},
+                    {"name": "results_summary", "required_one_of": ["sql_path", "output_directory"], "optional": [], "description": "Building-level results of one run: site/source energy, EUI, end uses, fuels, unmet hours, peak demand, error counts"},
+                    {"name": "compare_runs", "required": ["sql_paths"], "optional": ["labels", "baseline_index"], "description": "Compare two or more runs against a baseline: deltas and percent changes, end-use changes, warnings when floor area or run periods differ"}
                 ],
             }, indent=2)
         if action == "list_output_files":
@@ -130,5 +158,28 @@ def register(mcp: Any, ep_manager: Any, config: Any) -> None:
                 output_path=output_path
             )
             return result
+        if action == "results_summary":
+            if not sql_path and not output_directory:
+                return "Missing required parameter: sql_path or output_directory"
+            try:
+                resolved = _resolve_sql(sql_path) if sql_path else str(sql_in_directory(output_directory))
+                return json.dumps(summarize_sql(resolved), indent=2)
+            except (FileNotFoundError, ValueError, sqlite3.Error) as exc:
+                return json.dumps({"success": False, "error": str(exc)}, indent=2)
+        if action == "compare_runs":
+            if not sql_paths or len(sql_paths) < 2:
+                return "Missing required parameter: sql_paths (two or more SQLite files)"
+            if labels is not None and len(labels) != len(sql_paths):
+                return "labels must have one entry for each of sql_paths"
+            try:
+                resolved = [_resolve_sql(path) for path in sql_paths]
+                names = labels or _default_labels(resolved)
+                runs = [(name, summarize_sql(path)) for name, path in zip(names, resolved)]
+                return json.dumps(compare_summaries(runs, baseline_index=baseline_index), indent=2)
+            except (FileNotFoundError, ValueError, sqlite3.Error) as exc:
+                return json.dumps({"success": False, "error": str(exc)}, indent=2)
         return f"Unsupported action: {action}"
+
+    def _resolve_sql(path: str) -> str:
+        return resolve_path(config, path, file_types=[".sql"], description="SQLite output database")
 

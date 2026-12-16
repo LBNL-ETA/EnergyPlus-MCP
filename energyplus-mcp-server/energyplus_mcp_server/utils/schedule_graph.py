@@ -541,9 +541,14 @@ def _merge_bounds(
         return lower, upper, units, None
     if not isinstance(supplied, Mapping):
         return lower, upper, units, "bounds must be an object with optional min and max"
-    supplied_lower = _as_number(supplied.get("min")) if "min" in supplied else None
-    supplied_upper = _as_number(supplied.get("max")) if "max" in supplied else None
-    if ("min" in supplied and supplied_lower is None) or ("max" in supplied and supplied_upper is None):
+    # Callers spell the keys min/max or minimum/maximum (the HVAC setpoint
+    # and availability paths use the long form); accept both, so a supplied
+    # bound is never silently ignored.
+    lower_key = next((key for key in ("min", "minimum") if supplied.get(key) is not None), None)
+    upper_key = next((key for key in ("max", "maximum") if supplied.get(key) is not None), None)
+    supplied_lower = _as_number(supplied.get(lower_key)) if lower_key else None
+    supplied_upper = _as_number(supplied.get(upper_key)) if upper_key else None
+    if (lower_key and supplied_lower is None) or (upper_key and supplied_upper is None):
         return lower, upper, units, "bounds min and max must be finite numbers"
     lower = max(value for value in (lower, supplied_lower) if value is not None) if any(value is not None for value in (lower, supplied_lower)) else None
     upper = min(value for value in (upper, supplied_upper) if value is not None) if any(value is not None for value in (upper, supplied_upper)) else None

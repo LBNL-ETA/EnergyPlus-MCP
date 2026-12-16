@@ -18,6 +18,48 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def _optional_number(value: Any) -> Optional[float]:
+    """Return a float, or None for blank and "autocalculate"/"autosize" values."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip()
+    if not text or text.lower() in ("autocalculate", "autosize"):
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def polygon_area(vertices: List[List[float]]) -> float:
+    """Area of a planar 3D polygon (Newell's method), in the vertices' units squared."""
+    if not vertices or len(vertices) < 3:
+        return 0.0
+    nx = ny = nz = 0.0
+    count = len(vertices)
+    for index in range(count):
+        x1, y1, z1 = vertices[index][:3]
+        x2, y2, z2 = vertices[(index + 1) % count][:3]
+        nx += (y1 - y2) * (z1 + z2)
+        ny += (z1 - z2) * (x1 + x2)
+        nz += (x1 - x2) * (y1 + y2)
+    return 0.5 * math.sqrt(nx * nx + ny * ny + nz * nz)
+
+
+def zone_floor_areas_from_surfaces(geometry: Dict[str, Any]) -> Dict[str, float]:
+    """Sum the floor surfaces of each zone, keyed by upper-case zone name."""
+    areas: Dict[str, float] = {}
+    for surface in geometry.get("surfaces", []):
+        if str(surface.get("surface_type", "")).strip().lower() != "floor":
+            continue
+        zone = str(surface.get("zone_name", "")).strip().upper()
+        if zone:
+            areas[zone] = areas.get(zone, 0.0) + polygon_area(surface.get("vertices") or [])
+    return areas
+
+
 def calculate_tilt_and_azimuth(vertices: List[List[float]]) -> Tuple[float, float]:
     """
     Calculate tilt and azimuth from surface vertices.
@@ -141,23 +183,26 @@ def extract_building_geometry(idf: Any) -> Dict[str, Any]:
         logger.warning(f"Error extracting building data: {e}")
         geometry["building"] = {"name": "Unknown", "north_axis": 0.0, "terrain": "Suburbs"}
     
-    # Extract zones
-    try:
-        zones = idf.idfobjects.get("ZONE", [])
-        for zone in zones:
+    # Extract zones. Floor_Area, Volume and Multiplier are often blank or
+    # "autocalculate"; read each zone on its own so one such value cannot
+    # drop the rest of the zones.
+    for zone in idf.idfobjects.get("ZONE", []):
+        try:
             zone_data = {
                 "name": zone.Name if hasattr(zone, "Name") else "Unknown"
             }
-            
-            # Add optional fields if available
-            if hasattr(zone, "Floor_Area") and zone.Floor_Area:
-                zone_data["floor_area"] = float(zone.Floor_Area)
-            if hasattr(zone, "Volume") and zone.Volume:
-                zone_data["volume"] = float(zone.Volume)
-            
+            floor_area = _optional_number(getattr(zone, "Floor_Area", None))
+            volume = _optional_number(getattr(zone, "Volume", None))
+            multiplier = _optional_number(getattr(zone, "Multiplier", None))
+            if floor_area is not None:
+                zone_data["floor_area"] = floor_area
+            if volume is not None:
+                zone_data["volume"] = volume
+            if multiplier is not None and multiplier != 1:
+                zone_data["multiplier"] = multiplier
             geometry["zones"].append(zone_data)
-    except Exception as e:
-        logger.warning(f"Error extracting zones: {e}")
+        except Exception as e:
+            logger.warning(f"Error extracting zone {getattr(zone, 'Name', '?')}: {e}")
     
     # Extract surfaces (BuildingSurface:Detailed and variants)
     surface_types = [
@@ -297,9 +342,19 @@ def get_brief_summary(geometry: Dict[str, Any]) -> Dict[str, Any]:
         stype = subsurface.get('surface_type', 'Unknown')
         subsurface_types[stype] = subsurface_types.get(stype, 0) + 1
     
-    # Calculate total floor area and volume
-    total_floor_area = sum(zone.get('floor_area', 0) for zone in geometry['zones'])
-    total_volume = sum(zone.get('volume', 0) for zone in geometry['zones'])
+    # Calculate total floor area and volume. A zone whose Floor_Area is blank
+    # or autocalculated gets its area from its floor surfaces, as EnergyPlus
+    # does; zone multipliers count.
+    surface_areas = zone_floor_areas_from_surfaces(geometry)
+    total_floor_area = 0.0
+    floor_area_from_surfaces = False
+    for zone in geometry['zones']:
+        area = zone.get('floor_area')
+        if area is None:
+            area = surface_areas.get(str(zone.get('name', '')).strip().upper(), 0.0)
+            floor_area_from_surfaces = floor_area_from_surfaces or area > 0
+        total_floor_area += area * zone.get('multiplier', 1)
+    total_volume = sum(zone.get('volume', 0) * zone.get('multiplier', 1) for zone in geometry['zones'])
     
     summary = {
         "building": {
@@ -317,7 +372,8 @@ def get_brief_summary(geometry: Dict[str, Any]) -> Dict[str, Any]:
         "subsurface_types": subsurface_types,
         "totals": {
             "floor_area_m2": round(total_floor_area, 2),
-            "volume_m3": round(total_volume, 2)
+            "volume_m3": round(total_volume, 2),
+            "floor_area_from_surfaces": floor_area_from_surfaces,
         }
     }
     
