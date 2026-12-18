@@ -15,6 +15,10 @@ version `0.1.0`.
   totals, unmet hours, peak demand with its time, error counts), with notes
   when the file has no annual results, the run had severe errors, or unmet
   hours exceed 300. Takes `sql_path` or a run's `output_directory`.
+  Results are in SI whatever unit conversion `OutputControl:Table:Style`
+  sets (`JtoKWH`, `InchPound`, `InchPoundExceptElectricity`), with a note
+  for any unit it does not recognize. Under `InchPoundExceptElectricity`
+  net site energy is left out, because EnergyPlus mixes kWh and kBtu in it.
 - `post_processing` `compare_runs`: compares two or more runs against a
   baseline (`sql_paths`, optional `labels` and `baseline_index`), with
   deltas and percent changes, end-use changes largest first, and warnings

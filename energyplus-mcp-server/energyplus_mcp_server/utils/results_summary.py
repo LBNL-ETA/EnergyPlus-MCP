@@ -50,6 +50,24 @@ WHERE rf.Value = ? AND rn.Value IN (?, ?)
 GJ_TO_KWH = 1000.0 / 3.6
 MJ_PER_M2_TO_KWH_PER_M2 = 1.0 / 3.6
 
+# OutputControl:Table:Style's unit conversion (JtoKWH, InchPound, InchPoundExceptElectricity)
+# also sets the units of the SQLite tabular data; the summary reports SI. The IP factors are
+# the ones EnergyPlus divides by (OutputReportTabular), so values come back to within its rounding.
+_J_PER_KBTU = 1.0 / 0.00000094845
+_M2_PER_FT2 = 1.0 / 10.764961
+_TO_SI = {
+    "kWh": ("GJ", 3.6e-3),
+    "kBtu": ("GJ", _J_PER_KBTU / 1.0e9),
+    "kWh/m2": ("MJ/m2", 3.6),
+    "kBtu/ft2": ("MJ/m2", _J_PER_KBTU / 1.0e6 / _M2_PER_FT2),
+    "ft2": ("m2", _M2_PER_FT2),
+    "kW": ("W", 1000.0),
+    "kBtuh": ("W", 1.0 / 0.00341442),
+    "gal": ("m3", 1.0 / 264.172),
+    "gal/min": ("m3/s", 1.0 / 15852.0),
+}
+_SI_UNITS = {"", "GJ", "MJ/m2", "m2", "W", "m3", "m3/s", "Hours"}
+
 # Relative change below which compare_runs calls a metric unchanged.
 UNCHANGED_TOLERANCE = 0.001
 
@@ -101,8 +119,23 @@ def _error_counts(conn: sqlite3.Connection) -> Optional[Dict[str, int]]:
 
 def summarize_rows(rows: Iterable[Sequence[str]]) -> Dict[str, Any]:
     """Build the summary from (report, table, row, column, units, value) rows."""
-    cells: Dict[Tuple[str, str], Dict[Tuple[str, str], Tuple[str, str]]] = {}
+    cells: Dict[Tuple[str, str], Dict[Tuple[str, str], Tuple[str, Any]]] = {}
+    unrecognized_units = set()
+    electricity_kwh = site_kbtu = False
     for report, table, row, column, units, value in rows:
+        if (report, table) not in _TABLES:
+            continue
+        if (report, table, column) == (ABUPS, "End Uses", "Electricity") and units == "kWh":
+            electricity_kwh = True
+        if (report, table, row) == (ABUPS, "Site and Source Energy", "Net Site Energy") and units == "kBtu":
+            site_kbtu = True
+        amount = _number(value)
+        if units in _TO_SI and amount is not None:
+            units, factor = _TO_SI[units]
+            value = amount * factor
+        elif units not in _SI_UNITS and amount is not None:
+            unrecognized_units.add(units)
+            value = None
         cells.setdefault((report, table), {})[(row, column)] = (units, value)
 
     def value(report: str, table: str, row: str, column: str) -> Optional[float]:
@@ -117,6 +150,13 @@ def summarize_rows(rows: Iterable[Sequence[str]]) -> Dict[str, Any]:
 
     site = value(ABUPS, "Site and Source Energy", "Total Site Energy", "Total Energy")
     net_site = value(ABUPS, "Site and Source Energy", "Net Site Energy", "Total Energy")
+    notes = []
+    if electricity_kwh and site_kbtu:
+        net_site = None
+        notes.append(
+            "Net site energy is left out: with InchPoundExceptElectricity, EnergyPlus adds purchased "
+            "electricity in kWh to the other fuels in kBtu."
+        )
     source = value(ABUPS, "Site and Source Energy", "Total Source Energy", "Total Energy")
     site_eui = value(ABUPS, "Site and Source Energy", "Total Site Energy", "Energy Per Total Building Area")
     site_eui_conditioned = value(
@@ -148,11 +188,12 @@ def summarize_rows(rows: Iterable[Sequence[str]]) -> Dict[str, Any]:
             continue
         if units and units != "GJ":
             continue
+        amount = round(amount, 2)
         if row == "Total End Uses":
             if amount:
-                fuel_totals[column] = round(amount, 2)
+                fuel_totals[column] = amount
         elif amount:
-            end_uses.setdefault(row, {})[column] = round(amount, 2)
+            end_uses.setdefault(row, {})[column] = amount
     summary["fuel_totals_gj"] = dict(sorted(fuel_totals.items(), key=lambda item: -item[1]))
     summary["end_uses_gj"] = {
         end_use: dict(sorted(fuels.items(), key=lambda item: -item[1]))
@@ -179,6 +220,14 @@ def summarize_rows(rows: Iterable[Sequence[str]]) -> Dict[str, Any]:
             when = cells[(DEMAND, "End Uses")].get(("Time of Peak", column), ("", ""))[1]
             peaks[column] = {"w": round(amount, 1), "time": when if when and when != "-" else None}
     summary["peak_demand"] = dict(sorted(peaks.items(), key=lambda item: -item[1]["w"]))
+    if unrecognized_units:
+        summary["unrecognized_units"] = sorted(unrecognized_units)
+        notes.append(
+            f"Values in {', '.join(summary['unrecognized_units'])} could not be converted to SI and "
+            "are left out. Check the model's OutputControl:Table:Style."
+        )
+    if notes:
+        summary["notes"] = notes
     return summary
 
 
@@ -195,7 +244,7 @@ def summarize_sql(sql_path: str | Path) -> Dict[str, Any]:
     finally:
         conn.close()
     summary["sql_path"] = str(path)
-    notes = []
+    notes = summary.pop("notes", [])
     if not summary["available"]:
         notes.append(
             "No AnnualBuildingUtilityPerformanceSummary in this SQLite file: the run was design days "
@@ -306,7 +355,9 @@ def compare_summaries(
 
     warnings = []
     areas = {label: _get(summary, ("floor_area_m2", "total")) for label, summary in summaries}
-    if len({value for value in areas.values() if value is not None}) > 1:
+    known_areas = [value for value in areas.values() if value is not None]
+    # Areas are rounded to 0.01 m2 (or 0.01 ft2, then converted), so the same area can differ by 0.01.
+    if known_areas and round(max(known_areas) - min(known_areas), 2) > 0.01:
         warnings.append(f"Total floor areas differ ({areas}); compare EUI rather than totals.")
     environments = {label: tuple(summary.get("environments", [])) for label, summary in summaries}
     if len(set(environments.values())) > 1:
@@ -317,6 +368,11 @@ def compare_summaries(
             warnings.append(f"{label}: no annual results in its SQLite file.")
         if summary.get("errors", {}).get("severe"):
             warnings.append(f"{label}: the run reported severe errors.")
+        if summary.get("unrecognized_units"):
+            warnings.append(
+                f"{label}: values in {', '.join(summary['unrecognized_units'])} could not be converted to SI and are "
+                "left out, so its figures are incomplete."
+            )
 
     result: Dict[str, Any] = {
         "baseline": base_label,
